@@ -67,7 +67,6 @@ jobs:
         with:
           # This repository now uses `main` as the default branch.
           ref: main
-          fetch-depth: 0
           persist-credentials: false
 
       - name: Cache Data Files
