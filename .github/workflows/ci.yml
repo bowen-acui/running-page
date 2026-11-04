@@ -1,6 +1,21 @@
 name: CI
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - '**/*.mdx'
+      - 'docs/**'
+  pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - '**/*.mdx'
+      - 'docs/**'
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
@@ -25,11 +40,17 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: 'pip'
-          cache-dependency-path: 'requirements-dev.txt'
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
 
       - name: Install dependencies
         run: |
-          pip install -r requirements-dev.txt
+          if [ '${{ matrix.python-version }}' = '3.12' ]; then
+            pip install -r requirements-dev.txt
+          else
+            pip install -r requirements.txt
+          fi
 
       - name: Run GPX sync test
         run: |
@@ -37,9 +58,11 @@ jobs:
           python run_page/gpx_sync.py
 
       - name: Check formatting (black)
-        run: black . --diff --color && black . --check
+        if: matrix.python-version == '3.12'
+        run: black . --check
 
       - name: Lint with Ruff
+        if: matrix.python-version == '3.12'
         run: ruff check .
 
   node_lint_and_test:
@@ -68,6 +91,9 @@ jobs:
 
       - name: Run check and build
         run: |
-          pnpm run check
-          pnpm run lint
+          if [ '${{ matrix.node }}' = '20' ]; then
+            pnpm run check
+            pnpm run lint
+            pnpm run test:ai-summary
+          fi
           pnpm run build
