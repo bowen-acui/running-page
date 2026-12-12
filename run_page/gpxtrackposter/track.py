@@ -136,7 +136,9 @@ class Track:
                 summary_polyline = filter_out(activity.summary_polyline)
             else:
                 summary_polyline = activity.summary_polyline
-            polyline_data = polyline.decode(summary_polyline) if summary_polyline else []
+            polyline_data = (
+                polyline.decode(summary_polyline) if summary_polyline else []
+            )
             self.polylines = [
                 [s2.LatLng.from_degrees(p[0], p[1]) for p in polyline_data]
             ]

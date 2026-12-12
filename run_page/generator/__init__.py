@@ -168,9 +168,7 @@ class Generator:
             else:
                 filters = {"before": datetime.datetime.now(datetime.timezone.utc)}
 
-        existing_activities = {
-            a.run_id: a for a in self.session.query(Activity).all()
-        }
+        existing_activities = {a.run_id: a for a in self.session.query(Activity).all()}
         for activity in self.client.get_activities(**filters):
             if self.only_run and activity.type != "Run":
                 continue
