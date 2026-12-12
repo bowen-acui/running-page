@@ -54,6 +54,14 @@ const getActivityData = () => {
   throw loadActivityData();
 };
 
+export const preloadActivityData = () => {
+  if (!activityDataCache && !activityDataError) {
+    void loadActivityData().catch(() => {
+      // Error is stored in activityDataError and rethrown during render
+    });
+  }
+};
+
 export const resetActivityData = () => {
   activityDataCache = null;
   activityDataError = null;

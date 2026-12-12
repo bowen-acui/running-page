@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 import { Link } from 'react-router-dom';
 import styles from './style.module.css';
 import { formatDistance, formatPace } from './model';
@@ -38,7 +38,7 @@ export const EmptyState = ({ title, subtitle }: EmptyStateProps) => (
   </section>
 );
 
-export const PageHeader = ({
+export const PageHeader = memo(({
   year,
   years,
   selectedMonth,
@@ -94,9 +94,9 @@ export const PageHeader = ({
       </div>
     </div>
   </header>
-);
+));
 
-export const ContextStrip = ({
+export const ContextStrip = memo(({
   selectedMonth,
   count,
   distance,
@@ -135,4 +135,4 @@ export const ContextStrip = ({
       </div>
     </div>
   </section>
-);
+));

@@ -84,7 +84,10 @@ export default defineConfig({
   },
   build: {
     manifest: true,
-    modulePreload: false,
+    modulePreload: {
+      resolveDependencies: (_filename, deps) =>
+        deps.filter((dep) => !dep.includes('mapbox-gl')),
+    },
     outDir: './dist', // for user easy to use, vercel use default dir -> dist
     chunkSizeWarningLimit: 900,
     rollupOptions: {
@@ -98,18 +101,12 @@ export default defineConfig({
           ) {
             return;
           }
-          if (id.includes('recharts')) {
-            return 'charts';
-          }
           if (
             id.includes('react/') ||
             id.includes('react-dom') ||
             id.includes('react-router')
           ) {
             return 'react-vendor';
-          }
-          if (id.includes('rc-virtual-list')) {
-            return 'list-vendor';
           }
           return 'vendor';
         },

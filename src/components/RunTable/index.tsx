@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { memo, useState, useMemo, useCallback } from 'react';
 import {
   sortDateFunc,
   sortDateFuncReverse,
@@ -29,12 +29,13 @@ interface SortState {
 
 const DEFAULT_VISIBLE_ROWS = 20;
 
-const RunTable = ({
-  runs,
-  locateActivity,
-  runIndex,
-  setRunIndex,
-}: IRunTableProperties) => {
+const RunTable = memo(
+  ({
+    runs,
+    locateActivity,
+    runIndex,
+    setRunIndex,
+  }: IRunTableProperties) => {
   const [sortState, setSortState] = useState<SortState | null>(null);
   const [showAllForKey, setShowAllForKey] = useState<string | null>(null);
   const filterKey = `${runs.length}:${runs[0]?.run_id ?? ''}:${runs.at(-1)?.run_id ?? ''}`;
@@ -172,7 +173,7 @@ const RunTable = ({
                 elementIndex={sourceIndex}
                 locateActivity={locateActivity}
                 run={run}
-                runIndex={runIndex}
+                isSelected={runIndex === sourceIndex}
                 setRunIndex={setRunIndex}
               />
             );
@@ -200,6 +201,8 @@ const RunTable = ({
       )}
     </div>
   );
-};
+});
+
+RunTable.displayName = 'RunTable';
 
 export default RunTable;

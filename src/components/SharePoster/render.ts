@@ -108,8 +108,9 @@ export const drawPoster = (
   const infoY = bandHeight + height * (height > width ? 0.052 : 0.058);
   const bigY = height * 0.845;
 
-  const routes = normalizeRoutes(content.polylines).map((r) => r.points);
-  const extentKm = normalizeRoutes(content.polylines)[0]?.extentKm ?? 0;
+  const normalized = normalizeRoutes(content.polylines);
+  const routes = normalized.map((r) => r.points);
+  const extentKm = normalized[0]?.extentKm ?? 0;
 
   if (routes.length) {
     // Routes live in a 0-100 square, so they must map onto a square region —

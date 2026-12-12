@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 import styles from './style.module.css';
 import {
   formatDistance,
@@ -77,7 +77,7 @@ interface InsightPanelProps {
   readonly sourceLabel: string;
 }
 
-export const DetailCard = ({ detailCard }: DetailCardProps) => (
+export const DetailCard = memo(({ detailCard }: DetailCardProps) => (
   <div className={styles.detailCard}>
     <div className={styles.detailCardHeader}>
       <div>
@@ -95,9 +95,9 @@ export const DetailCard = ({ detailCard }: DetailCardProps) => (
       ))}
     </div>
   </div>
-);
+));
 
-export const FrequencyPanel = ({
+export const FrequencyPanel = memo(({
   selectedMonth,
   detailCard,
   dailyCells,
@@ -170,9 +170,9 @@ export const FrequencyPanel = ({
       <span>多</span>
     </div>
   </section>
-);
+));
 
-export const MonthlyVolumePanel = ({
+export const MonthlyVolumePanel = memo(({
   monthSummaries,
   maxMonthDistance,
   selectedMonth,
@@ -211,9 +211,9 @@ export const MonthlyVolumePanel = ({
       })}
     </div>
   </article>
-);
+));
 
-export const PacePanel = ({
+export const PacePanel = memo(({
   paceRuns,
   paceValues,
   paceMin,
@@ -277,9 +277,9 @@ export const PacePanel = ({
       <p className={styles.quietEmpty}>配速记录不足，暂不判断稳定性。</p>
     )}
   </article>
-);
+));
 
-export const HeartPanel = ({
+export const HeartPanel = memo(({
   heartRuns,
   heartRateLabel,
   onSelectHeartRun,
@@ -314,9 +314,9 @@ export const HeartPanel = ({
       <p className={styles.quietEmpty}>心率记录不足，暂不判断训练强度。</p>
     )}
   </article>
-);
+));
 
-export const HabitPanel = ({
+export const HabitPanel = memo(({
   longestStreak,
   longestGap,
   habitMatrix,
@@ -387,9 +387,9 @@ export const HabitPanel = ({
       ))}
     </div>
   </article>
-);
+));
 
-export const InsightPanel = ({
+export const InsightPanel = memo(({
   aiSummary,
   aiSummaryMeta,
   selectedMonth,
@@ -419,4 +419,4 @@ export const InsightPanel = ({
       </small>
     )}
   </section>
-);
+));

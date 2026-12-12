@@ -95,6 +95,9 @@ const Header = () => {
                 className="h-11 w-11 rounded-full object-cover sm:h-14 sm:w-14"
                 alt="logo"
                 src={logo}
+                width={56}
+                height={56}
+                decoding="async"
               />
             </picture>
           </Link>

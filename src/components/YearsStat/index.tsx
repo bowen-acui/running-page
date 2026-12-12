@@ -1,9 +1,22 @@
-import { lazy, Suspense, useMemo } from 'react';
+import { lazy, Suspense, useMemo, useSyncExternalStore } from 'react';
 import YearStat from '@/components/YearStat';
 import useActivities from '@/hooks/useActivities';
 import { yearSummaryStats } from '@assets/index';
 import { loadSvgComponent } from '@/utils/svgUtils';
 import styles from './style.module.css';
+
+const DESKTOP_HEATMAP_QUERY = '(min-width: 1024px)';
+
+const subscribeDesktopMedia = (onStoreChange: () => void) => {
+  if (typeof window === 'undefined') return () => {};
+  const mediaQuery = window.matchMedia(DESKTOP_HEATMAP_QUERY);
+  mediaQuery.addEventListener('change', onStoreChange);
+  return () => mediaQuery.removeEventListener('change', onStoreChange);
+};
+
+const getIsDesktopSnapshot = () =>
+  typeof window !== 'undefined' &&
+  window.matchMedia(DESKTOP_HEATMAP_QUERY).matches;
 
 const yearSummarySvgs = Object.fromEntries(
   Object.keys(yearSummaryStats).map((path) => [
@@ -20,6 +33,11 @@ const YearsStat = ({
   onClick: (_year: string) => void;
 }) => {
   const { years } = useActivities();
+  const isDesktop = useSyncExternalStore(
+    subscribeDesktopMedia,
+    getIsDesktopSnapshot,
+    () => false
+  );
 
   const yearsArrayUpdate = useMemo(() => {
     let updatedYears = years.slice();
@@ -45,7 +63,7 @@ const YearsStat = ({
           selected={yearItem === year}
         />
       ))}
-      {YearSummarySVG && (
+      {isDesktop && YearSummarySVG && (
         <section className={styles.sidebarHeatmap}>
           <div className={styles.heatmapHeader}>
             <span>跑步日历</span>

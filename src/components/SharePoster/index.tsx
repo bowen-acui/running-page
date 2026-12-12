@@ -37,6 +37,7 @@ const SharePoster = ({
   onClose,
 }: SharePosterProps) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const isCanvasReadyRef = useRef(false);
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -65,6 +66,7 @@ const SharePoster = ({
 
   useEffect(() => {
     let cancelled = false;
+    isCanvasReadyRef.current = false;
     const paint = async () => {
       if (document.fonts?.ready) {
         try {
@@ -82,6 +84,7 @@ const SharePoster = ({
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
       drawPoster(ctx, activeContent, ratio, tone);
+      isCanvasReadyRef.current = true;
     };
     void paint();
     return () => {
@@ -146,7 +149,22 @@ const SharePoster = ({
   const buildImage = useCallback(async () => {
     setBusy(true);
     try {
-      const blob = await posterToBlob(activeContent, ratio, tone);
+      const canvas = canvasRef.current;
+      const { width, height } = RATIO_SIZES[ratio];
+      let blob: Blob | null = null;
+      if (
+        isCanvasReadyRef.current &&
+        canvas &&
+        canvas.width === width &&
+        canvas.height === height
+      ) {
+        blob = await new Promise<Blob | null>((resolve) => {
+          canvas.toBlob((result) => resolve(result), 'image/png');
+        });
+      }
+      if (!blob) {
+        blob = await posterToBlob(activeContent, ratio, tone);
+      }
       if (!blob) return null;
       const url = URL.createObjectURL(blob);
       setImageUrl((previous) => {

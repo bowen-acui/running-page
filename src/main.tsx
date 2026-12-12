@@ -8,11 +8,16 @@ import {
 } from './utils/analytics';
 import '@/styles/index.css';
 import { withOptionalGAPageTracking } from './utils/trackRoute';
-import { resetActivityData } from '@/hooks/useActivities';
+import {
+  preloadActivityData,
+  resetActivityData,
+} from '@/hooks/useActivities';
+import Index from './pages';
 
-const Index = lazy(() => import('./pages'));
 const HomePage = lazy(() => import('@/pages/total'));
 const NotFound = lazy(() => import('./pages/404'));
+
+preloadActivityData();
 
 const RouteFallback = () => (
   <div
