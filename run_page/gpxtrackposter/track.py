@@ -122,7 +122,7 @@ class Track:
             )
             print(str(e))
 
-    def load_from_db(self, activity):
+    def load_from_db(self, activity, load_polyline=True):
         # use strava as file name
         self.file_names = [str(activity.run_id)]
         start_time = datetime.datetime.strptime(
@@ -131,12 +131,17 @@ class Track:
         self.start_time_local = start_time
         self.end_time = start_time + activity.elapsed_time
         self.length = float(activity.distance)
-        if IGNORE_BEFORE_SAVING:
-            summary_polyline = filter_out(activity.summary_polyline)
+        if load_polyline:
+            if IGNORE_BEFORE_SAVING:
+                summary_polyline = filter_out(activity.summary_polyline)
+            else:
+                summary_polyline = activity.summary_polyline
+            polyline_data = polyline.decode(summary_polyline) if summary_polyline else []
+            self.polylines = [
+                [s2.LatLng.from_degrees(p[0], p[1]) for p in polyline_data]
+            ]
         else:
-            summary_polyline = activity.summary_polyline
-        polyline_data = polyline.decode(summary_polyline) if summary_polyline else []
-        self.polylines = [[s2.LatLng.from_degrees(p[0], p[1]) for p in polyline_data]]
+            self.polylines = []
         self.run_id = activity.run_id
         self.type = get_normalized_sport_type(activity.type)
         self.subtype = activity.subtype if hasattr(activity, "subtype") else None

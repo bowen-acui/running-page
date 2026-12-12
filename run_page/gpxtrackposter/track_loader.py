@@ -13,6 +13,8 @@ import sys
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 import concurrent.futures
 
+from sqlalchemy.orm import defer
+
 from generator.db import Activity, init_db
 
 from .exceptions import ParameterError, TrackLoadError
@@ -104,11 +106,15 @@ class TrackLoader:
                 .order_by(Activity.start_date_local)
             )
         else:
-            activities = session.query(Activity).order_by(Activity.start_date_local)
+            activities = (
+                session.query(Activity)
+                .options(defer(Activity.summary_polyline))
+                .order_by(Activity.start_date_local)
+            )
         tracks = []
         for activity in activities:
             t = Track()
-            t.load_from_db(activity)
+            t.load_from_db(activity, load_polyline=is_grid)
             tracks.append(t)
         print(f"All tracks: {len(tracks)}")
         tracks = self._filter_tracks(tracks)

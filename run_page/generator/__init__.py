@@ -168,6 +168,9 @@ class Generator:
             else:
                 filters = {"before": datetime.datetime.now(datetime.timezone.utc)}
 
+        existing_activities = {
+            a.run_id: a for a in self.session.query(Activity).all()
+        }
         for activity in self.client.get_activities(**filters):
             if self.only_run and activity.type != "Run":
                 continue
@@ -179,7 +182,9 @@ class Generator:
             #  strava use total_elevation_gain as elevation_gain
             activity.elevation_gain = activity.total_elevation_gain
             activity.subtype = activity.type
-            created = update_or_create_activity(self.session, activity)
+            created = update_or_create_activity(
+                self.session, activity, existing_activities=existing_activities
+            )
             if created:
                 sys.stdout.write("+")
             else:
@@ -198,10 +203,19 @@ class Generator:
             return
 
         synced_files = []
+        track_ids = [int(t.run_id) for t in tracks]
+        existing_activities = {
+            a.run_id: a
+            for a in self.session.query(Activity)
+            .filter(Activity.run_id.in_(track_ids))
+            .all()
+        }
 
         for t in tracks:
             created = update_or_create_activity(
-                self.session, t.to_namedtuple(run_from=file_suffix)
+                self.session,
+                t.to_namedtuple(run_from=file_suffix),
+                existing_activities=existing_activities,
             )
             if created:
                 sys.stdout.write("+")
@@ -220,8 +234,17 @@ class Generator:
             return
         print("Syncing tracks '+' means new track '.' means update tracks")
         synced_files = []
+        track_ids = [int(t.id) for t in app_tracks]
+        existing_activities = {
+            a.run_id: a
+            for a in self.session.query(Activity)
+            .filter(Activity.run_id.in_(track_ids))
+            .all()
+        }
         for t in app_tracks:
-            created = update_or_create_activity(self.session, t)
+            created = update_or_create_activity(
+                self.session, t, existing_activities=existing_activities
+            )
             if created:
                 sys.stdout.write("+")
             else:
