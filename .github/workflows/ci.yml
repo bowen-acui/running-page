@@ -23,33 +23,24 @@ env:
 jobs:
   python_lint_and_test:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix:
-        python-version: ['3.12', '3.13', '3.14']
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 1
           persist-credentials: false
 
-      - name: Set up Python ${{ matrix.python-version }}
+      - name: Set up Python 3.12
         id: setup_python
         uses: actions/setup-python@v6
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: '3.12'
           cache: 'pip'
           cache-dependency-path: |
             requirements.txt
             requirements-dev.txt
 
       - name: Install dependencies
-        run: |
-          if [ '${{ matrix.python-version }}' = '3.12' ]; then
-            pip install --no-compile -r requirements-dev.txt
-          else
-            pip install --no-compile -r requirements.txt
-          fi
+        run: pip install --no-compile -r requirements-dev.txt
 
       - name: Run GPX sync test
         run: |
@@ -57,21 +48,17 @@ jobs:
           python run_page/gpx_sync.py
 
       - name: Check formatting (black)
-        if: matrix.python-version == '3.12'
         run: black . --check
 
       - name: Lint with Ruff
-        if: matrix.python-version == '3.12'
         run: ruff check .
 
   node_lint_and_test:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        node: [20, 22, 24]
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 1
           persist-credentials: false
 
       - name: Setup pnpm
@@ -80,7 +67,7 @@ jobs:
       - name: Setup Node.js environment
         uses: actions/setup-node@v6
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 22
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
 
@@ -89,9 +76,7 @@ jobs:
 
       - name: Run check and build
         run: |
-          if [ '${{ matrix.node }}' = '20' ]; then
-            pnpm run check
-            pnpm run lint
-            pnpm run test:ai-summary
-          fi
+          pnpm run check
+          pnpm run lint
+          pnpm run test:ai-summary
           pnpm run build

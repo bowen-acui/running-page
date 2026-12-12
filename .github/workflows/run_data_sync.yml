@@ -38,7 +38,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: true
 
       - name: Set up Python
@@ -276,9 +276,7 @@ jobs:
 
       - name: Save data to parqent
         if: env.SAVE_TO_PARQENT == 'true'
-        run: |
-          pip install duckdb==1.1.0
-          python run_page/save_to_parqent.py
+        run: python run_page/save_to_parqent.py
 
       - name: Disconnect Cloudflare WARP
         if: env.USE_CLOUDFLARE_WARP == 'true'
