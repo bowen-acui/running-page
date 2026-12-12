@@ -362,17 +362,22 @@ async def download_new_activities(
 
     to_generate_garmin_id2title = {}
     garmin_summary_infos_dict = {}
-    for id in to_generate_garmin_ids:
+
+    async def fetch_activity_summary(activity_id):
         try:
-            activity_summary = await client.get_activity_summary(id)
+            activity_summary = await client.get_activity_summary(activity_id)
             activity_title = activity_summary.get("activityName", "")
-            to_generate_garmin_id2title[id] = activity_title
-            garmin_summary_infos_dict[id] = get_garmin_summary_infos(
-                activity_summary, id
+            to_generate_garmin_id2title[activity_id] = activity_title
+            garmin_summary_infos_dict[activity_id] = get_garmin_summary_infos(
+                activity_summary, activity_id
             )
         except Exception as e:
-            print(f"Failed to get activity summary {id}: {str(e)}")
-            continue
+            print(f"Failed to get activity summary {activity_id}: {str(e)}")
+
+    await gather_with_concurrency(
+        10,
+        [fetch_activity_summary(id) for id in to_generate_garmin_ids],
+    )
 
     start_time = time.time()
     await gather_with_concurrency(

@@ -24,11 +24,18 @@ import type { Activity } from './utils';
 import { locationForRun } from './utils';
 import type { Coordinate, IViewState } from './mapTypes';
 
+const pathCache = new Map<string, Coordinate[]>();
+
 export const pathForRun = (run: Activity): Coordinate[] => {
+  if (!run.summary_polyline) {
+    return [];
+  }
+  const cacheKey = `${run.run_id}:${run.summary_polyline}`;
+  const cached = pathCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
   try {
-    if (!run.summary_polyline) {
-      return [];
-    }
     const c = mapboxPolyline.decode(run.summary_polyline);
     // reverse lat long for mapbox
     c.forEach((arr) => {
@@ -40,18 +47,19 @@ export const pathForRun = (run: Activity): Coordinate[] => {
     if (c.length === 2 && String(c[0]) === String(c[1])) {
       const { coordinate } = locationForRun(run);
       if (coordinate?.[0] && coordinate?.[1]) {
-        return [coordinate, coordinate];
+        const fallback: Coordinate[] = [coordinate, coordinate];
+        pathCache.set(cacheKey, fallback);
+        return fallback;
       }
     }
+    pathCache.set(cacheKey, c);
     return c;
   } catch (_err) {
     return [];
   }
 };
 
-const colorForRun = (run: Activity): string => {
-  const dynamicRunColor = getRuntimeRunColor();
-
+const colorForRun = (run: Activity, dynamicRunColor: string): string => {
   switch (run.type) {
     case 'Run': {
       if (run.subtype === 'indoor' || run.subtype === 'treadmill') {
@@ -83,25 +91,28 @@ const colorForRun = (run: Activity): string => {
 
 export const geoJsonForRuns = (
   runs: Activity[]
-): FeatureCollection<LineString> => ({
-  type: 'FeatureCollection',
-  features: runs.map((run) => {
-    const points = pathForRun(run);
-    const color = colorForRun(run);
-    return {
-      type: 'Feature',
-      properties: {
-        color: color,
-        run_id: run.run_id,
-        indoor: run.subtype === 'indoor' || run.subtype === 'treadmill',
-      },
-      geometry: {
-        type: 'LineString',
-        coordinates: points,
-      },
-    };
-  }),
-});
+): FeatureCollection<LineString> => {
+  const dynamicRunColor = getRuntimeRunColor();
+  return {
+    type: 'FeatureCollection',
+    features: runs.map((run) => {
+      const points = pathForRun(run);
+      const color = colorForRun(run, dynamicRunColor);
+      return {
+        type: 'Feature',
+        properties: {
+          color: color,
+          run_id: run.run_id,
+          indoor: run.subtype === 'indoor' || run.subtype === 'treadmill',
+        },
+        geometry: {
+          type: 'LineString',
+          coordinates: points,
+        },
+      };
+    }),
+  };
+};
 
 let worldGeoJsonPromise: Promise<FeatureCollection<RPGeometry>> | undefined;
 

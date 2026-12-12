@@ -38,18 +38,43 @@ import { RouteAnimator } from '@/utils/routeAnimation';
 import RunMarker from './RunMarker';
 import RunMapButtons from './RunMapButtons';
 import styles from './style.module.css';
-import type { FeatureCollection } from 'geojson';
+import type { FeatureCollection, LineString } from 'geojson';
+import type {
+  FillLayerSpecification,
+  FilterSpecification,
+  LineLayerSpecification,
+} from 'mapbox-gl';
 import type { RPGeometry } from '@/static/run_countries';
 import './mapbox.css';
 import LightsControl from '@/components/RunMap/LightsControl';
 import { useMapTheme, useThemeChangeCounter } from '@/hooks/useTheme';
 
 const KEEP_WHEN_LIGHTS_OFF = ['runs2', 'runs2-indoor', 'animated-run'];
+const INTERACTIVE_LAYER_IDS = ['runs2', 'runs2-indoor'];
+const LINE_LAYOUT = {
+  'line-join': 'round' as const,
+  'line-cap': 'round' as const,
+};
+const OUTDOOR_FILTER: FilterSpecification = ['!=', ['get', 'indoor'], true];
+const INDOOR_FILTER: FilterSpecification = ['==', ['get', 'indoor'], true];
+const PROVINCE_PAINT: FillLayerSpecification['paint'] = {
+  'fill-color': PROVINCE_FILL_COLOR,
+};
+const COUNTRY_PAINT: FillLayerSpecification['paint'] = {
+  'fill-color': COUNTRY_FILL_COLOR,
+  // in China, fill a bit lighter while already filled provinces
+  'fill-opacity': ['case', ['==', ['get', 'name'], '中国'], 0.1, 0.5],
+};
+const NAV_CONTROL_STYLE: React.CSSProperties = { opacity: 0.3 };
+const EMPTY_ANIMATED_GEOJSON: FeatureCollection<LineString> = {
+  type: 'FeatureCollection',
+  features: [],
+};
 
 interface IRunMapProps {
   title: string;
   viewState: IViewState;
-  setViewState: (_viewState: IViewState) => void;
+  onBigMapChange?: (_isBigMap: boolean) => void;
   changeYear: (_year: string) => void;
   geoData: FeatureCollection<RPGeometry>;
   thisYear: string;
@@ -63,10 +88,14 @@ type MapStyleLayer = {
   layout?: Record<string, unknown>;
 };
 
+type GeoJsonSourceLike = {
+  setData?: (_data: FeatureCollection<LineString>) => void;
+};
+
 const RunMap = ({
   title,
   viewState,
-  setViewState,
+  onBigMapChange,
   changeYear,
   geoData,
   thisYear,
@@ -78,12 +107,26 @@ const RunMap = ({
   const initialStyleDataHandlerRef = useRef<
     ((event: { dataType?: string }) => void) | null
   >(null);
+  const [isMapReady, setIsMapReady] = useState(false);
+  const [localViewState, setLocalViewState] = useState<IViewState>(viewState);
   const [lights, setLights] = useState(PRIVACY_MODE ? false : LIGHTS_ON);
   const lightsRef = useRef(lights);
   const [mapGeoData, setMapGeoData] =
     useState<FeatureCollection<RPGeometry> | null>(null);
   const isLoadingMapDataRef = useRef(false);
   const [mapError, setMapError] = useState<string | null>(null);
+
+  const isBigMap = (localViewState.zoom ?? 0) <= 3;
+  const prevIsBigMapRef = useRef(isBigMap);
+
+  useEffect(() => {
+    setLocalViewState(viewState);
+    const nextIsBigMap = (viewState.zoom ?? 0) <= 3;
+    if (nextIsBigMap !== prevIsBigMapRef.current) {
+      prevIsBigMapRef.current = nextIsBigMap;
+      onBigMapChange?.(nextIsBigMap);
+    }
+  }, [viewState, onBigMapChange]);
 
   // Use the map theme hook to get the current map theme
   const currentMapTheme = useMapTheme();
@@ -92,15 +135,21 @@ const RunMap = ({
 
   // Get theme-aware single run color that updates when theme changes
   const singleRunColor = getRuntimeSingleRunColor();
+  const singleRunColorRef = useRef(singleRunColor);
+  useEffect(() => {
+    singleRunColorRef.current = singleRunColor;
+  }, [singleRunColor]);
 
   // Generate map style based on current theme
   const mapStyle = useMemo(
     () => getMapStyle(MAP_TILE_VENDOR, currentMapTheme, MAP_TILE_ACCESS_TOKEN),
     [currentMapTheme]
   );
+  const prevMapStyleRef = useRef(mapStyle);
   // Mapbox GL JS requires a token even when using other vendors
   // Always use the MAPBOX_TOKEN from const.ts (user may have set their own token)
   const mapboxAccessToken = MAPBOX_TOKEN;
+  const cooperativeGestures = useMemo(() => isTouchDevice(), []);
 
   useEffect(() => {
     lightsRef.current = lights;
@@ -114,6 +163,7 @@ const RunMap = ({
   const switchLayerVisibility = useCallback(
     (map: MapInstance, nextLights: boolean) => {
       const styleJson = map.getStyle();
+      if (!styleJson?.layers) return;
       styleJson.layers.forEach((it: { id: string }) => {
         if (!KEEP_WHEN_LIGHTS_OFF.includes(it.id)) {
           if (nextLights) map.setLayoutProperty(it.id, 'visibility', 'visible');
@@ -124,104 +174,82 @@ const RunMap = ({
     []
   );
 
-  // Update map when theme changes
+  // Reapply layer visibility after react-map-gl finishes applying a new mapStyle
   useEffect(() => {
-    if (mapRef.current) {
-      const map = mapRef.current.getMap();
-      let restoreStyleTimer: ReturnType<typeof setTimeout> | undefined;
-
-      // Save current map state before changing style
-      const currentCenter = map.getCenter();
-      const currentZoom = map.getZoom();
-      const currentBearing = map.getBearing();
-      const currentPitch = map.getPitch();
-
-      // Apply new style
-      map.setStyle(mapStyle);
-
-      // Create a stable handler for style.load to ensure proper cleanup
-      const handleStyleLoad = () => {
-        // Add a small delay to ensure style is fully loaded
-        restoreStyleTimer = setTimeout(() => {
-          try {
-            // Restore map view state
-            map.setCenter(currentCenter);
-            map.setZoom(currentZoom);
-            map.setBearing(currentBearing);
-            map.setPitch(currentPitch);
-
-            // Reapply layer visibility settings with current lights state
-            switchLayerVisibility(map, lightsRef.current);
-          } catch (error) {
-            console.warn('Error applying map style changes:', error);
-          }
-        }, 100);
-      };
-
-      // Use once to automatically remove the listener after it fires
-      map.once('style.load', handleStyleLoad);
-      return () => {
-        map.off('style.load', handleStyleLoad);
-        if (restoreStyleTimer) {
-          clearTimeout(restoreStyleTimer);
-        }
-      };
+    if (prevMapStyleRef.current === mapStyle) {
+      return;
     }
+    prevMapStyleRef.current = mapStyle;
+    const map = mapRef.current?.getMap();
+    if (!map) return;
+
+    let restoreStyleTimer: ReturnType<typeof setTimeout> | undefined;
+    const handleStyleLoad = () => {
+      restoreStyleTimer = setTimeout(() => {
+        try {
+          switchLayerVisibility(map, lightsRef.current);
+        } catch (error) {
+          console.warn('Error applying map style changes:', error);
+        }
+      }, 100);
+    };
+
+    map.once('style.load', handleStyleLoad);
+    return () => {
+      map.off('style.load', handleStyleLoad);
+      if (restoreStyleTimer) {
+        clearTimeout(restoreStyleTimer);
+      }
+    };
   }, [mapStyle, switchLayerVisibility]);
 
   useEffect(() => {
-    if (mapRef.current) {
-      const map = mapRef.current.getMap();
+    if (!isMapReady || !mapRef.current) return;
+    const map = mapRef.current.getMap();
 
-      // Track tile loading errors
-      let tileErrorCount = 0;
-      const MAX_TILE_ERRORS = 10;
+    // Track tile loading errors
+    let tileErrorCount = 0;
+    const MAX_TILE_ERRORS = 10;
 
-      const handleStyleError = (e: unknown) => {
-        console.error('❌ Map style failed to load:', e);
-        setMapError(
-          'Map tiles failed to load. Please check your internet connection.'
+    const handleStyleError = (e: unknown) => {
+      console.error('❌ Map style failed to load:', e);
+      setMapError(
+        'Map tiles failed to load. Please check your internet connection.'
+      );
+
+      if (MAP_TILE_VENDOR === 'mapcn') {
+        console.warn('⚠️ Carto Basemaps (MapCN) failed to load.');
+        console.info('💡 Possible solutions:');
+        console.info('   1. Check your internet connection');
+        console.info('   2. If in China, Carto may be blocked.  Try fallback:');
+        console.info('      - Change MAP_TILE_VENDOR to "mapcn_openfreemap"');
+        console.info(
+          '      - Or use MAP_TILE_VENDOR = "maptiler" with free token'
         );
+      }
+    };
 
-        if (MAP_TILE_VENDOR === 'mapcn') {
-          console.warn('⚠️ Carto Basemaps (MapCN) failed to load.');
-          console.info('💡 Possible solutions:');
-          console.info('   1. Check your internet connection');
-          console.info(
-            '   2. If in China, Carto may be blocked.  Try fallback:'
-          );
-          console.info('      - Change MAP_TILE_VENDOR to "mapcn_openfreemap"');
-          console.info(
-            '      - Or use MAP_TILE_VENDOR = "maptiler" with free token'
-          );
-        }
-      };
+    const handleTileError = () => {
+      tileErrorCount++;
 
-      const handleTileError = () => {
-        tileErrorCount++;
+      if (tileErrorCount === MAX_TILE_ERRORS) {
+        console.error(`❌ ${MAX_TILE_ERRORS}+ tile loading errors detected`);
+        console.warn('⚠️ Map tiles are not loading properly.');
+        console.info(
+          '💡 Try switching to a different provider in src/utils/const.ts'
+        );
+      }
+    };
 
-        if (tileErrorCount === MAX_TILE_ERRORS) {
-          console.error(`❌ ${MAX_TILE_ERRORS}+ tile loading errors detected`);
-          console.warn('⚠️ Map tiles are not loading properly.');
-          console.info(
-            '💡 Try switching to a different provider in src/utils/const.ts'
-          );
-        }
-      };
+    map.on('error', handleStyleError);
+    map.on('tileerror', handleTileError);
 
-      map.on('error', handleStyleError);
-      map.on('tileerror', handleTileError);
+    return () => {
+      map.off('error', handleStyleError);
+      map.off('tileerror', handleTileError);
+    };
+  }, [isMapReady]);
 
-      // Cleanup
-      return () => {
-        map.off('error', handleStyleError);
-        map.off('tileerror', handleTileError);
-      };
-    }
-  }, [mapRef]);
-
-  // animation state (single run only)
-  const [animatedPoints, setAnimatedPoints] = useState<Coordinate[]>([]);
   const routeAnimatorRef = useRef<RouteAnimator | null>(null);
   const lastRouteKeyRef = useRef<string | null>(null);
 
@@ -263,7 +291,7 @@ const RunMap = ({
         }
         // all style resources have been downloaded
         // and the first visually complete rendering of the base style has occurred.
-        // it's odd. when use style other than mapbox, the style.load event is not triggered.Add commentMore actions
+        // it's odd. when use style other than mapbox, the style.load event is not triggered.
         // so I use data event instead of style.load event and make sure we handle it only once.
         const handleInitialStyleData = (event: { dataType?: string }) => {
           if (event.dataType !== 'style' || mapRef.current) {
@@ -284,6 +312,7 @@ const RunMap = ({
             });
           }
           mapRef.current = ref;
+          setIsMapReady(true);
           switchLayerVisibility(map, lightsRef.current);
           map.off('data', handleInitialStyleData);
           initialStyleDataHandlerRef.current = null;
@@ -313,9 +342,6 @@ const RunMap = ({
     };
   }, []);
 
-  const initGeoDataLength = geoData.features.length;
-  const isBigMap = (viewState.zoom ?? 0) <= 3;
-
   useEffect(() => {
     if (isBigMap && IS_CHINESE && !mapGeoData && !isLoadingMapDataRef.current) {
       isLoadingMapDataRef.current = true;
@@ -331,17 +357,6 @@ const RunMap = ({
         });
     }
   }, [isBigMap, mapGeoData]);
-
-  let combinedGeoData = geoData;
-  if (isBigMap && IS_CHINESE && mapGeoData) {
-    // Show boundary and line together, combine geoData(only when not combine yet)
-    if (geoData.features.length === initGeoDataLength) {
-      combinedGeoData = {
-        type: 'FeatureCollection',
-        features: geoData.features.concat(mapGeoData.features),
-      };
-    }
-  }
 
   // Memoize expensive calculations
   const { isSingleRun, startLon, startLat, endLon, endLat, isIndoorRun } =
@@ -377,11 +392,49 @@ const RunMap = ({
     return USE_DASH_LINE && !isSingleRun && !isBigMap ? [2, 2] : [2, 0];
   }, [isSingleRun, isBigMap]);
 
+  const runsPaint = useMemo<LineLayerSpecification['paint']>(
+    () => ({
+      'line-color': ['get', 'color'],
+      'line-width': isBigMap && lights ? 1 : 2,
+      'line-dasharray': dash,
+      'line-opacity': isSingleRun || isBigMap || !lights ? 1 : LINE_OPACITY,
+      'line-blur': 1,
+    }),
+    [isBigMap, lights, dash, isSingleRun]
+  );
+
+  const runsIndoorPaint = useMemo<LineLayerSpecification['paint']>(
+    () => ({
+      'line-color': ['get', 'color'],
+      'line-width': isBigMap && lights ? 1 : 2,
+      'line-dasharray': [4, 3],
+      'line-opacity':
+        isSingleRun || isBigMap || !lights ? 0.6 : LINE_OPACITY * 0.6,
+      'line-blur': 1,
+    }),
+    [isBigMap, lights, isSingleRun]
+  );
+
+  const animatedRunPaint = useMemo<LineLayerSpecification['paint']>(
+    () => ({
+      'line-color': ['get', 'color'],
+      'line-width': isIndoorRun ? 2 : 3,
+      'line-opacity': 1,
+      'line-dasharray': isIndoorRun ? [4, 3] : [2, 0],
+    }),
+    [isIndoorRun]
+  );
+
   const onMove = useCallback(
-    ({ viewState }: { viewState: IViewState }) => {
-      setViewState(viewState);
+    ({ viewState: nextViewState }: { viewState: IViewState }) => {
+      setLocalViewState(nextViewState);
+      const nextIsBigMap = (nextViewState.zoom ?? 0) <= 3;
+      if (nextIsBigMap !== prevIsBigMapRef.current) {
+        prevIsBigMapRef.current = nextIsBigMap;
+        onBigMapChange?.(nextIsBigMap);
+      }
     },
-    [setViewState]
+    [onBigMapChange]
   );
 
   const style: React.CSSProperties = useMemo(
@@ -415,6 +468,32 @@ const RunMap = ({
     };
   }, []);
 
+  // Push animated polyline frames straight to Mapbox to avoid 60fps React re-renders
+  const updateAnimatedSource = useCallback((points: Coordinate[]) => {
+    const map = mapRef.current?.getMap();
+    const source = map?.getSource('animated-run') as
+      | GeoJsonSourceLike
+      | undefined;
+    if (!source?.setData) return;
+    if (points.length === 0) {
+      source.setData(EMPTY_ANIMATED_GEOJSON);
+      return;
+    }
+    source.setData({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: { color: singleRunColorRef.current },
+          geometry: {
+            type: 'LineString',
+            coordinates: points,
+          },
+        },
+      ],
+    });
+  }, []);
+
   // start route animation using RouteAnimator
   const startRouteAnimation = useCallback(() => {
     if (!isSingleRun) return;
@@ -433,7 +512,7 @@ const RunMap = ({
     // Create new animator
     routeAnimatorRef.current = new RouteAnimator(
       points,
-      setAnimatedPoints,
+      updateAnimatedSource,
       () => {
         routeAnimatorRef.current = null;
       }
@@ -441,11 +520,19 @@ const RunMap = ({
 
     // Start animation
     routeAnimatorRef.current.start();
-  }, [geoData, isSingleRun]);
+  }, [geoData, isSingleRun, updateAnimatedSource]);
 
   // autoplay once when single run changes
   useEffect(() => {
-    if (!isSingleRun) return;
+    if (!isSingleRun) {
+      lastRouteKeyRef.current = null;
+      if (routeAnimatorRef.current) {
+        routeAnimatorRef.current.stop();
+        routeAnimatorRef.current = null;
+      }
+      updateAnimatedSource([]);
+      return;
+    }
     const pts = geoData.features[0].geometry.coordinates as Coordinate[];
     const key = `${pts.length}-${pts[0]?.join(',')}-${pts[pts.length - 1]?.join(',')}`;
     if (key && key !== lastRouteKeyRef.current) {
@@ -458,7 +545,7 @@ const RunMap = ({
         routeAnimatorRef.current.stop();
       }
     };
-  }, [geoData, isSingleRun, startRouteAnimation]);
+  }, [geoData, isSingleRun, startRouteAnimation, updateAnimatedSource]);
 
   // Force animation when animationTrigger changes (for table clicks)
   useEffect(() => {
@@ -485,14 +572,14 @@ const RunMap = ({
 
   return (
     <Map
-      {...viewState}
+      {...localViewState}
       onMove={onMove}
       onClick={handleMapClick}
-      interactiveLayerIds={['runs2', 'runs2-indoor']}
+      interactiveLayerIds={INTERACTIVE_LAYER_IDS}
       style={style}
       mapStyle={mapStyle}
       ref={mapRefCallback}
-      cooperativeGestures={isTouchDevice()}
+      cooperativeGestures={cooperativeGestures}
       mapboxAccessToken={mapboxAccessToken}
     >
       {mapError && (
@@ -509,94 +596,46 @@ const RunMap = ({
         </div>
       )}
       <RunMapButtons changeYear={changeYear} thisYear={thisYear} />
-      <Source id="data" type="geojson" data={combinedGeoData}>
-        <Layer
-          id="province"
-          type="fill"
-          paint={{
-            'fill-color': PROVINCE_FILL_COLOR,
-          }}
-          filter={filterProvinces}
-        />
-        <Layer
-          id="countries"
-          type="fill"
-          paint={{
-            'fill-color': COUNTRY_FILL_COLOR,
-            // in China, fill a bit lighter while already filled provinces
-            'fill-opacity': ['case', ['==', ['get', 'name'], '中国'], 0.1, 0.5],
-          }}
-          filter={filterCountries}
-        />
+      {isBigMap && IS_CHINESE && mapGeoData && (
+        <Source id="boundaries" type="geojson" data={mapGeoData}>
+          <Layer
+            id="province"
+            type="fill"
+            paint={PROVINCE_PAINT}
+            filter={filterProvinces}
+          />
+          <Layer
+            id="countries"
+            type="fill"
+            paint={COUNTRY_PAINT}
+            filter={filterCountries}
+          />
+        </Source>
+      )}
+      <Source id="data" type="geojson" data={geoData}>
         <Layer
           id="runs2"
           type="line"
-          paint={{
-            'line-color': ['get', 'color'],
-            'line-width': isBigMap && lights ? 1 : 2,
-            'line-dasharray': dash,
-            'line-opacity':
-              isSingleRun || isBigMap || !lights ? 1 : LINE_OPACITY,
-            'line-blur': 1,
-          }}
-          layout={{
-            'line-join': 'round',
-            'line-cap': 'round',
-          }}
-          filter={['!=', ['get', 'indoor'], true]}
+          paint={runsPaint}
+          layout={LINE_LAYOUT}
+          filter={OUTDOOR_FILTER}
         />
         <Layer
           id="runs2-indoor"
           type="line"
-          paint={{
-            'line-color': ['get', 'color'],
-            'line-width': isBigMap && lights ? 1 : 2,
-            'line-dasharray': [4, 3],
-            'line-opacity':
-              isSingleRun || isBigMap || !lights ? 0.6 : LINE_OPACITY * 0.6,
-            'line-blur': 1,
-          }}
-          layout={{
-            'line-join': 'round',
-            'line-cap': 'round',
-          }}
-          filter={['==', ['get', 'indoor'], true]}
+          paint={runsIndoorPaint}
+          layout={LINE_LAYOUT}
+          filter={INDOOR_FILTER}
         />
       </Source>
-      {isSingleRun && animatedPoints.length > 0 && (
-        <Source
+      <Source id="animated-run" type="geojson" data={EMPTY_ANIMATED_GEOJSON}>
+        <Layer
           id="animated-run"
-          type="geojson"
-          data={{
-            type: 'FeatureCollection',
-            features: [
-              {
-                type: 'Feature',
-                properties: { color: singleRunColor },
-                geometry: {
-                  type: 'LineString',
-                  coordinates: animatedPoints,
-                },
-              },
-            ],
-          }}
-        >
-          <Layer
-            id="animated-run"
-            type="line"
-            paint={{
-              'line-color': ['get', 'color'],
-              'line-width': isIndoorRun ? 2 : 3,
-              'line-opacity': 1,
-              'line-dasharray': isIndoorRun ? [4, 3] : [2, 0],
-            }}
-            layout={{
-              'line-join': 'round',
-              'line-cap': 'round',
-            }}
-          />
-        </Source>
-      )}
+          type="line"
+          paint={animatedRunPaint}
+          layout={LINE_LAYOUT}
+        />
+      </Source>
       {isSingleRun && (
         <RunMarker
           startLat={startLat}
@@ -613,7 +652,7 @@ const RunMap = ({
       <NavigationControl
         showCompass={false}
         position={'bottom-right'}
-        style={{ opacity: 0.3 }}
+        style={NAV_CONTROL_STYLE}
       />
     </Map>
   );

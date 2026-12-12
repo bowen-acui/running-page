@@ -11,10 +11,12 @@ import {
 import { Analytics } from '@vercel/analytics/react';
 import type { FeatureCollection, LineString } from 'geojson';
 import { Helmet } from 'react-helmet-async';
+import { Link } from 'react-router-dom';
 import Layout from '@/components/Layout';
 import LocationStat from '@/components/LocationStat';
 import RunTable from '@/components/RunTable';
 import SVGStat from '@/components/SVGStat';
+import YearCompareChart from '@/components/YearCompareChart';
 import YearsStat from '@/components/YearsStat';
 import BrandTitle from '@/components/BrandTitle';
 import useActivities from '@/hooks/useActivities';
@@ -39,7 +41,9 @@ import { useTheme, useThemeChangeCounter } from '@/hooks/useTheme';
 
 const HASH_RUN_CHANGE_EVENT = 'running-page-hash-run-change';
 const RunMap = lazy(() => import('@/components/RunMap'));
-const YearCompareChart = lazy(() => import('@/components/YearCompareChart'));
+const preloadSummaryPage = () => {
+  void import('@/pages/total');
+};
 
 const FILTER_FUNCS = {
   year: filterYearRuns,
@@ -61,14 +65,16 @@ const DEFAULT_VIEW_STATE: IViewState = {
   zoom: 3,
 };
 
+const ACTIVITY_TIME_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+
 const formatActivityTime = (value: string | null) => {
   if (!value) return '未获取';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat('zh-CN', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(date);
+  return ACTIVITY_TIME_FORMATTER.format(date);
 };
 
 // Parse a shareable filter hash like #year_2025 / #city_上海 / #title_晨跑
@@ -154,7 +160,7 @@ const Index = () => {
   // Animation states for replacing intervalIdRef
   const [isAnimating, setIsAnimating] = useState(false);
   const [currentAnimationIndex, setCurrentAnimationIndex] = useState(0);
-  const [animationRuns, setAnimationRuns] = useState<Activity[]>([]);
+  const [isBigMap, setIsBigMap] = useState((DEFAULT_VIEW_STATE.zoom ?? 0) <= 3);
   const [currentFilter, setCurrentFilter] = useState<{
     item: string;
     func: (_run: Activity, _value: string) => boolean;
@@ -173,9 +179,6 @@ const Index = () => {
   const [shouldRenderMap, setShouldRenderMap] = useState(false);
   const mapPanelRef = useRef<HTMLDivElement | null>(null);
   const geoUtilsRef = useRef<Promise<GeoUtilsModule> | null>(null);
-  const geoJsonForRunsRef = useRef<GeoUtilsModule['geoJsonForRuns'] | null>(
-    null
-  );
   const currentGeoDataRef =
     useRef<FeatureCollection<LineString>>(EMPTY_GEO_DATA);
   const locateRequestRef = useRef(0);
@@ -221,49 +224,43 @@ const Index = () => {
     useState<FeatureCollection<LineString>>(EMPTY_GEO_DATA);
 
   // Use useInterval for animation instead of intervalIdRef
+  // Slice pre-computed GeoJSON features directly (O(1)) instead of re-decoding polylines
   useInterval(
     () => {
-      if (!isAnimating || currentAnimationIndex >= animationRuns.length) {
+      const allFeatures = currentGeoDataRef.current.features;
+      const runsNum = allFeatures.length;
+      if (!isAnimating || currentAnimationIndex >= runsNum) {
         setIsAnimating(false);
         setAnimatedGeoData(currentGeoDataRef.current);
         return;
       }
 
-      const geoJsonForRuns = geoJsonForRunsRef.current;
-      if (!geoJsonForRuns) {
-        setIsAnimating(false);
-        return;
-      }
-
-      const runsNum = animationRuns.length;
       const sliceNum = runsNum >= 8 ? Math.ceil(runsNum / 8) : 1;
       const nextIndex = Math.min(currentAnimationIndex + sliceNum, runsNum);
-      const tempRuns = animationRuns.slice(0, nextIndex);
-      setAnimatedGeoData(geoJsonForRuns(tempRuns));
       setCurrentAnimationIndex(nextIndex);
 
       if (nextIndex >= runsNum) {
         setIsAnimating(false);
         setAnimatedGeoData(currentGeoDataRef.current);
+        return;
       }
+
+      setAnimatedGeoData({
+        type: 'FeatureCollection',
+        features: allFeatures.slice(0, nextIndex),
+      });
     },
     isAnimating ? 300 : null
   );
 
   // Helper function to start animation
-  const startAnimation = useCallback((runsToAnimate: Activity[]) => {
-    const geoJsonForRuns = geoJsonForRunsRef.current;
-    if (!geoJsonForRuns) {
-      return;
-    }
-    if (runsToAnimate.length === 0 || prefersReducedMotion()) {
+  const startAnimation = useCallback((featureCount: number) => {
+    if (featureCount === 0 || prefersReducedMotion()) {
       setAnimatedGeoData(currentGeoDataRef.current);
       return;
     }
 
-    const sliceNum =
-      runsToAnimate.length >= 8 ? Math.ceil(runsToAnimate.length / 8) : 1;
-    setAnimationRuns(runsToAnimate);
+    const sliceNum = featureCount >= 8 ? Math.ceil(featureCount / 8) : 1;
     setCurrentAnimationIndex(sliceNum);
     setIsAnimating(true);
   }, []);
@@ -356,7 +353,6 @@ const Index = () => {
         if (requestId !== locateRequestRef.current) {
           return;
         }
-        geoJsonForRunsRef.current = geoJsonForRuns;
 
         const selectedGeoData = geoJsonForRuns(selectedRuns);
         const selectedBounds = getBoundsForGeoData(selectedGeoData);
@@ -441,7 +437,6 @@ const Index = () => {
       }
 
       void themeChangeCounter;
-      geoJsonForRunsRef.current = geoJsonForRuns;
       const nextGeoData = geoJsonForRuns(runs);
       currentGeoDataRef.current = nextGeoData;
       const nextBounds = getBoundsForGeoData(nextGeoData);
@@ -454,7 +449,7 @@ const Index = () => {
 
       frameId = requestAnimationFrame(() => {
         if (!isCancelled && requestId === locateRequestRef.current) {
-          startAnimation(runs);
+          startAnimation(nextGeoData.features.length);
         }
       });
     })();
@@ -593,15 +588,17 @@ const Index = () => {
               />
             </h1>
             {summaryLink && (
-              <a
+              <Link
                 className="relative inline-flex min-h-9 shrink-0 items-center justify-center rounded-full border border-[color:var(--color-primary)]/10 bg-[color:var(--color-background)]/30 px-3.5 text-xs font-semibold tracking-[0.01em] text-[color:var(--color-run-date)]/80 transition-colors before:absolute before:inset-x-0 before:-inset-y-2.5 before:content-[''] hover:border-[color:var(--color-primary)]/16 hover:text-[color:var(--color-text-primary)]"
-                href={summaryLink.url}
+                to="/summary"
+                onMouseEnter={preloadSummaryPage}
+                onFocus={preloadSummaryPage}
               >
                 训练分析
-              </a>
+              </Link>
             )}
           </div>
-          {(viewState.zoom ?? 0) <= 3 && IS_CHINESE ? (
+          {isBigMap && IS_CHINESE ? (
             <LocationStat
               changeYear={changeYear}
               changeCity={changeCity}
@@ -666,7 +663,7 @@ const Index = () => {
                   title={title}
                   viewState={viewState}
                   geoData={animatedGeoData}
-                  setViewState={setViewState}
+                  onBigMapChange={setIsBigMap}
                   changeYear={changeYear}
                   thisYear={year}
                   animationTrigger={animationTrigger}
@@ -684,9 +681,7 @@ const Index = () => {
               <SVGStat />
             ) : (
               <>
-                <Suspense fallback={null}>
-                  <YearCompareChart year={year} />
-                </Suspense>
+                <YearCompareChart year={year} />
                 <RunTable
                   runs={runs}
                   locateActivity={locateActivity}

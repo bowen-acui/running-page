@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   buildFallbackSummary,
   buildPrompt,
+  generateAiSummary,
   normalizeDeepSeekSummary,
   summarizeActivities,
 } from './generate-ai-summary.mjs';
@@ -96,4 +100,30 @@ test('buildPrompt constrains DeepSeek to data-backed short advice', () => {
   assert.match(prompt, /heartRateSampleSize < 3/);
   assert.match(prompt, /不得仅根据绝对平均心率判断强度高低/);
   assert.match(prompt, /不要标题/);
+});
+
+test('generateAiSummary skips regeneration when activities and goal are unchanged', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ai-summary-test-'));
+  try {
+    const inputPath = join(dir, 'activities.json');
+    const targetPath = join(dir, 'ai-summary.json');
+    await writeFile(inputPath, JSON.stringify(sampleActivities));
+
+    const first = await generateAiSummary({
+      apiKey: '',
+      inputPath,
+      targetPath,
+    });
+    assert.equal(first.skipped, undefined);
+
+    const second = await generateAiSummary({
+      apiKey: '',
+      inputPath,
+      targetPath,
+    });
+    assert.equal(second.skipped, true);
+    assert.equal(second.generatedAt, first.generatedAt);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

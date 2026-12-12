@@ -12,8 +12,9 @@ import tempfile
 import gpxpy
 
 from config import JSON_FILE
-import synced_data_file_logger
-from utils import make_activities_file
+from generator import Generator
+from generator.db import update_or_create_activity
+from gpxtrackposter.track import Track
 
 
 def timestamp(value):
@@ -43,9 +44,10 @@ def parse_directory(directory, temporary):
     if not files:
         raise ValueError("没有 GPX 输入，未改动活动数据")
     expected = {}
+    parsed_tracks = []
     for path in files:
         try:
-            with path.open() as stream:
+            with path.open(encoding="utf-8", errors="ignore") as stream:
                 gpx = gpxpy.parse(stream)
             points = [p for t in gpx.tracks for s in t.segments for p in s.points]
             start, end = gpx.get_time_bounds()
@@ -57,19 +59,25 @@ def parse_directory(directory, temporary):
             if key in expected:
                 raise ValueError(f"输入文件活动 ID 重复: {expected[key].name}")
             expected[key] = path
+
+            track = Track()
+            track.file_names = [path.name]
+            track._load_gpx_data(gpx)
+            if track.length >= 100:
+                parsed_tracks.append(track)
         except Exception as error:
             raise ValueError(f"{path.name}: {error}") from error
 
-    # The legacy parser reads/writes imported.json as well as its database.
-    # Keep that bookkeeping in the same disposable directory, including dry runs.
-    original_log = synced_data_file_logger.SYNCED_FILE
-    synced_data_file_logger.SYNCED_FILE = str(temporary / "imported.json")
-    output = temporary / "parsed.json"
-    try:
-        make_activities_file(str(temporary / "data.db"), str(directory), str(output))
-    finally:
-        synced_data_file_logger.SYNCED_FILE = original_log
-    rows = json.loads(output.read_text())
+    generator = Generator(str(temporary / "data.db"))
+    existing_activities = {}
+    for track in parsed_tracks:
+        update_or_create_activity(
+            generator.session,
+            track.to_namedtuple(run_from="gpx"),
+            existing_activities=existing_activities,
+        )
+    generator.session.commit()
+    rows = generator.load()
     actual = {str(row["run_id"]) for row in rows}
     missing = set(expected) - actual
     if missing or len(rows) != len(expected) or actual - set(expected):
@@ -85,18 +93,16 @@ def parse_directory(directory, temporary):
 
 def merge(existing, parsed):
     ids = {str(row["run_id"]) for row in existing}
+    compared = [(other, timestamp(other["start_date"])) for other in existing]
     added, conflicts = [], []
     duplicates = 0
     for row in parsed:
         if str(row["run_id"]) in ids:
             duplicates += 1
             continue
-        for other in existing + added:
-            seconds = abs(
-                (
-                    timestamp(row["start_date"]) - timestamp(other["start_date"])
-                ).total_seconds()
-            )
+        row_ts = timestamp(row["start_date"])
+        for other, other_ts in compared:
+            seconds = abs((row_ts - other_ts).total_seconds())
             tolerance = max(100, float(other["distance"]) * 0.05)
             if (
                 row["type"] == other["type"]
@@ -107,6 +113,7 @@ def merge(existing, parsed):
                 break
         else:
             added.append(row)
+            compared.append((row, row_ts))
     merged = sorted(existing + added, key=lambda row: row["start_date_local"])
     days = sorted(
         {

@@ -117,19 +117,14 @@ const replaceFill = (attributes, fill) => {
   return attributes.replace(/\bfill="[^"]*"/, `fill="${fill}"`);
 };
 
-const refreshCalendarMarks = async (filename, dates, kind, runRange = null) => {
-  const svgPath = resolve(rootDir, `assets/${filename}`);
-  if (!existsSync(svgPath)) return false;
-
-  let svg = await readFile(svgPath, 'utf8');
-  const original = svg;
+const applyCalendarMarks = (svg, filename, dates, kind, runRange = null) => {
   const expectedTag = kind === 'github' ? 'rect' : 'circle';
   const distances = [...dates.values()];
   const upper = Math.max(...distances, 0);
   const lower = Math.min(...distances, upper);
   const matchedDates = new Set();
 
-  svg = svg.replace(
+  const nextSvg = svg.replace(
     new RegExp(
       `<${expectedTag}\\b([^>]*)><title>(\\d{4}-\\d{2}-\\d{2})(?:[^<]*)<\\/title><\\/${expectedTag}>`,
       'g'
@@ -183,11 +178,7 @@ const refreshCalendarMarks = async (filename, dates, kind, runRange = null) => {
     );
   }
 
-  if (svg !== original) {
-    await writeFile(svgPath, svg);
-    return true;
-  }
-  return false;
+  return nextSvg;
 };
 
 // Replace the text content of the <text> node that immediately follows the
@@ -233,53 +224,34 @@ const replaceValueAfterLabel = (svg, label, newValue, unitFontAnchor) => {
   );
 };
 
-const refreshYearSummary = async (year, stats) => {
-  const svgPath = resolve(rootDir, `assets/year_summary_${year}.svg`);
-  if (!existsSync(svgPath)) return false;
-  let svg = await readFile(svgPath, 'utf8');
-  const original = svg;
-
-  svg = svg.replace(
+const applyYearSummaryStats = (svg, stats) => {
+  let nextSvg = svg.replace(
     /Running for \d+ Days/,
     `Running for ${stats.spanDays} Days`
   );
-  svg = replaceValueAfterLabel(svg, 'Distance', stats.distanceKm, {
+  nextSvg = replaceValueAfterLabel(nextSvg, 'Distance', stats.distanceKm, {
     unit: 'km',
     valueX: 11,
     fontSize: 10,
   });
-  svg = replaceValueAfterLabel(svg, 'Runs', String(stats.count));
-  svg = replaceValueAfterLabel(svg, 'Avg Pace', stats.pace);
-  svg = replaceValueAfterLabel(svg, 'Streak', String(stats.streak), {
+  nextSvg = replaceValueAfterLabel(nextSvg, 'Runs', String(stats.count));
+  nextSvg = replaceValueAfterLabel(nextSvg, 'Avg Pace', stats.pace);
+  nextSvg = replaceValueAfterLabel(nextSvg, 'Streak', String(stats.streak), {
     unit: 'd',
     valueX: 53,
     fontSize: 10,
   });
-  svg = replaceValueAfterLabel(svg, 'Time', String(stats.hours), {
+  nextSvg = replaceValueAfterLabel(nextSvg, 'Time', String(stats.hours), {
     unit: 'h',
     valueX: 11,
     fontSize: 10,
   });
-  svg = replaceValueAfterLabel(svg, 'Longest', stats.longestKm);
-
-  if (svg !== original) {
-    await writeFile(svgPath, svg);
-    return true;
-  }
-  return false;
+  nextSvg = replaceValueAfterLabel(nextSvg, 'Longest', stats.longestKm);
+  return nextSvg;
 };
 
-const refreshGithubTotal = async (
-  totalStats,
-  statsByYear,
-  filename = 'github.svg'
-) => {
-  const svgPath = resolve(rootDir, `assets/${filename}`);
-  if (!existsSync(svgPath)) return false;
-  let svg = await readFile(svgPath, 'utf8');
-  const original = svg;
-
-  svg = svg
+const applyGithubTotalStats = (svg, totalStats, statsByYear) => {
+  let nextSvg = svg
     .replace(/Number: \d+/, `Number: ${totalStats.count}`)
     .replace(/Weekly: [\d.]+/, `Weekly: ${totalStats.weekly}`)
     .replace(/Total: [\d.]+ km/, `Total: ${totalStats.distanceKm} km`)
@@ -288,14 +260,22 @@ const refreshGithubTotal = async (
     .replace(/Max: [\d.]+ km/, `Max: ${totalStats.longestKm} km`);
 
   for (const [year, stats] of statsByYear) {
-    svg = svg.replace(
+    nextSvg = nextSvg.replace(
       new RegExp(`(>${year}</text><text\\b[^>]*>)[\\d.]+ km(</text>)`),
       `$1${stats.distanceKm} km$2`
     );
   }
 
-  if (svg !== original) {
-    await writeFile(svgPath, svg);
+  return nextSvg;
+};
+
+const refreshSvgFile = async (filename, transform) => {
+  const svgPath = resolve(rootDir, `assets/${filename}`);
+  if (!existsSync(svgPath)) return false;
+  const original = await readFile(svgPath, 'utf8');
+  const nextSvg = transform(original);
+  if (nextSvg !== original) {
+    await writeFile(svgPath, nextSvg);
     return true;
   }
   return false;
@@ -337,55 +317,64 @@ const main = async () => {
     statsByYear.set(year, computeStats(yearRuns));
   }
 
+  const totalStats = computeStats(runs);
   const updated = [];
-  for (const [year, stats] of statsByYear) {
-    if (await refreshYearSummary(year, stats)) {
-      updated.push(`year_summary_${year}.svg`);
-    }
-  }
 
   if (
-    await refreshCalendarMarks(
-      'github.svg',
-      githubDistancesByDate,
-      'github',
-      runRange
-    )
+    await refreshSvgFile('github.svg', (svg) => {
+      const withCalendar = applyCalendarMarks(
+        svg,
+        'github.svg',
+        githubDistancesByDate,
+        'github',
+        runRange
+      );
+      return applyGithubTotalStats(withCalendar, totalStats, statsByYear);
+    })
   ) {
-    updated.push('github.svg calendar');
+    updated.push('github.svg');
   }
-  for (const year of statsByYear.keys()) {
+
+  for (const [year, stats] of statsByYear) {
     const githubFilename = `github_${year}.svg`;
     const yearGithubDistances = new Map(
       [...githubDistancesByDate].filter(([date]) => date.startsWith(`${year}-`))
     );
     if (
-      await refreshCalendarMarks(
-        githubFilename,
-        yearGithubDistances,
-        'github',
-        runRange
-      )
+      await refreshSvgFile(githubFilename, (svg) => {
+        const withCalendar = applyCalendarMarks(
+          svg,
+          githubFilename,
+          yearGithubDistances,
+          'github',
+          runRange
+        );
+        return applyGithubTotalStats(
+          withCalendar,
+          stats,
+          new Map([[year, stats]])
+        );
+      })
     ) {
-      updated.push(`${githubFilename} calendar`);
+      updated.push(githubFilename);
     }
+
     const summaryFilename = `year_summary_${year}.svg`;
     const yearDistances = new Map(
       [...distancesByDate].filter(([date]) => date.startsWith(`${year}-`))
     );
     if (
-      await refreshCalendarMarks(summaryFilename, yearDistances, 'year-summary')
+      await refreshSvgFile(summaryFilename, (svg) => {
+        const withStats = applyYearSummaryStats(svg, stats);
+        return applyCalendarMarks(
+          withStats,
+          summaryFilename,
+          yearDistances,
+          'year-summary'
+        );
+      })
     ) {
-      updated.push(`${summaryFilename} calendar`);
-    }
-  }
-  if (await refreshGithubTotal(computeStats(runs), statsByYear)) {
-    updated.push('github.svg');
-  }
-  for (const [year, stats] of statsByYear) {
-    const filename = `github_${year}.svg`;
-    if (await refreshGithubTotal(stats, new Map([[year, stats]]), filename)) {
-      updated.push(filename);
+      updated.push(summaryFilename);
     }
   }
 
