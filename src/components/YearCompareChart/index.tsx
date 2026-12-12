@@ -1,4 +1,11 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import useActivities from '@/hooks/useActivities';
 import { DIST_UNIT, isRunActivity, M_TO_DIST } from '@/utils/utils';
 
@@ -147,42 +154,49 @@ const YearCompareChart = memo(({ year }: { year: string }) => {
   const plotWidth = Math.max(120, width - PADDING.left - PADDING.right);
   const plotHeight = CHART_HEIGHT - PADDING.top - PADDING.bottom;
 
-  const { maxVal, yTicks, xCoords, currentCoords, prevCoords, currentPath, prevPath } =
-    useMemo(() => {
-      let maxFound = 0;
-      for (const pt of data) {
-        if (pt.current !== null && pt.current > maxFound) maxFound = pt.current;
-        if (pt.previous !== null && pt.previous > maxFound) {
-          maxFound = pt.previous;
-        }
+  const {
+    maxVal,
+    yTicks,
+    xCoords,
+    currentCoords,
+    prevCoords,
+    currentPath,
+    prevPath,
+  } = useMemo(() => {
+    let maxFound = 0;
+    for (const pt of data) {
+      if (pt.current !== null && pt.current > maxFound) maxFound = pt.current;
+      if (pt.previous !== null && pt.previous > maxFound) {
+        maxFound = pt.previous;
       }
-      const { max, ticks } = buildNiceTicks(maxFound);
-      const getX = (index: number) => PADDING.left + (index / 11) * plotWidth;
-      const getY = (val: number) =>
-        PADDING.top + plotHeight - (val / max) * plotHeight;
+    }
+    const { max, ticks } = buildNiceTicks(maxFound);
+    const getX = (index: number) => PADDING.left + (index / 11) * plotWidth;
+    const getY = (val: number) =>
+      PADDING.top + plotHeight - (val / max) * plotHeight;
 
-      const xs = data.map((_, i) => getX(i));
-      const curPts: Array<{ x: number; y: number; index: number }> = [];
-      const prevPts: Array<{ x: number; y: number; index: number }> = [];
-      data.forEach((pt, i) => {
-        if (pt.current !== null) {
-          curPts.push({ x: xs[i], y: getY(pt.current), index: i });
-        }
-        if (pt.previous !== null) {
-          prevPts.push({ x: xs[i], y: getY(pt.previous), index: i });
-        }
-      });
+    const xs = data.map((_, i) => getX(i));
+    const curPts: Array<{ x: number; y: number; index: number }> = [];
+    const prevPts: Array<{ x: number; y: number; index: number }> = [];
+    data.forEach((pt, i) => {
+      if (pt.current !== null) {
+        curPts.push({ x: xs[i], y: getY(pt.current), index: i });
+      }
+      if (pt.previous !== null) {
+        prevPts.push({ x: xs[i], y: getY(pt.previous), index: i });
+      }
+    });
 
-      return {
-        maxVal: max,
-        yTicks: ticks,
-        xCoords: xs,
-        currentCoords: curPts,
-        prevCoords: prevPts,
-        currentPath: buildMonotonePath(curPts),
-        prevPath: buildMonotonePath(prevPts),
-      };
-    }, [data, plotWidth, plotHeight]);
+    return {
+      maxVal: max,
+      yTicks: ticks,
+      xCoords: xs,
+      currentCoords: curPts,
+      prevCoords: prevPts,
+      currentPath: buildMonotonePath(curPts),
+      prevPath: buildMonotonePath(prevPts),
+    };
+  }, [data, plotWidth, plotHeight]);
 
   const handlePointerMove = useCallback(
     (event: React.PointerEvent<SVGSVGElement>) => {
@@ -368,7 +382,9 @@ const YearCompareChart = memo(({ year }: { year: string }) => {
             </div>
             {activePoint.current !== null && (
               <div className="flex items-center justify-between gap-3 tabular-nums">
-                <span className="text-[color:var(--color-primary)]">{year}</span>
+                <span className="text-[color:var(--color-primary)]">
+                  {year}
+                </span>
                 <span>
                   {activePoint.current} {DIST_UNIT}
                 </span>

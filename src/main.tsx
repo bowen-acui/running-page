@@ -8,10 +8,7 @@ import {
 } from './utils/analytics';
 import '@/styles/index.css';
 import { withOptionalGAPageTracking } from './utils/trackRoute';
-import {
-  preloadActivityData,
-  resetActivityData,
-} from '@/hooks/useActivities';
+import { preloadActivityData, resetActivityData } from '@/hooks/useActivities';
 import Index from './pages';
 
 const HomePage = lazy(() => import('@/pages/total'));

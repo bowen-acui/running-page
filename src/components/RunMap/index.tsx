@@ -39,6 +39,11 @@ import RunMarker from './RunMarker';
 import RunMapButtons from './RunMapButtons';
 import styles from './style.module.css';
 import type { FeatureCollection, LineString } from 'geojson';
+import type {
+  FillLayerSpecification,
+  FilterSpecification,
+  LineLayerSpecification,
+} from 'mapbox-gl';
 import type { RPGeometry } from '@/static/run_countries';
 import './mapbox.css';
 import LightsControl from '@/components/RunMap/LightsControl';
@@ -50,12 +55,12 @@ const LINE_LAYOUT = {
   'line-join': 'round' as const,
   'line-cap': 'round' as const,
 };
-const OUTDOOR_FILTER = ['!=', ['get', 'indoor'], true];
-const INDOOR_FILTER = ['==', ['get', 'indoor'], true];
-const PROVINCE_PAINT = {
+const OUTDOOR_FILTER: FilterSpecification = ['!=', ['get', 'indoor'], true];
+const INDOOR_FILTER: FilterSpecification = ['==', ['get', 'indoor'], true];
+const PROVINCE_PAINT: FillLayerSpecification['paint'] = {
   'fill-color': PROVINCE_FILL_COLOR,
 };
-const COUNTRY_PAINT = {
+const COUNTRY_PAINT: FillLayerSpecification['paint'] = {
   'fill-color': COUNTRY_FILL_COLOR,
   // in China, fill a bit lighter while already filled provinces
   'fill-opacity': ['case', ['==', ['get', 'name'], '中国'], 0.1, 0.5],
@@ -216,9 +221,7 @@ const RunMap = ({
         console.warn('⚠️ Carto Basemaps (MapCN) failed to load.');
         console.info('💡 Possible solutions:');
         console.info('   1. Check your internet connection');
-        console.info(
-          '   2. If in China, Carto may be blocked.  Try fallback:'
-        );
+        console.info('   2. If in China, Carto may be blocked.  Try fallback:');
         console.info('      - Change MAP_TILE_VENDOR to "mapcn_openfreemap"');
         console.info(
           '      - Or use MAP_TILE_VENDOR = "maptiler" with free token'
@@ -389,7 +392,7 @@ const RunMap = ({
     return USE_DASH_LINE && !isSingleRun && !isBigMap ? [2, 2] : [2, 0];
   }, [isSingleRun, isBigMap]);
 
-  const runsPaint = useMemo(
+  const runsPaint = useMemo<LineLayerSpecification['paint']>(
     () => ({
       'line-color': ['get', 'color'],
       'line-width': isBigMap && lights ? 1 : 2,
@@ -400,7 +403,7 @@ const RunMap = ({
     [isBigMap, lights, dash, isSingleRun]
   );
 
-  const runsIndoorPaint = useMemo(
+  const runsIndoorPaint = useMemo<LineLayerSpecification['paint']>(
     () => ({
       'line-color': ['get', 'color'],
       'line-width': isBigMap && lights ? 1 : 2,
@@ -412,7 +415,7 @@ const RunMap = ({
     [isBigMap, lights, isSingleRun]
   );
 
-  const animatedRunPaint = useMemo(
+  const animatedRunPaint = useMemo<LineLayerSpecification['paint']>(
     () => ({
       'line-color': ['get', 'color'],
       'line-width': isIndoorRun ? 2 : 3,
