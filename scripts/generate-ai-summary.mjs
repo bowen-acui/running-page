@@ -262,6 +262,7 @@ export const buildPrompt = (summary, trainingGoal = defaultTrainingGoal) =>
 const requestDeepSeekSummary = async (apiKey, summary, trainingGoal) => {
   const response = await fetch(deepSeekUrl, {
     method: 'POST',
+    signal: AbortSignal.timeout(15000),
     headers: {
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
@@ -307,14 +308,41 @@ const requestDeepSeekSummary = async (apiKey, summary, trainingGoal) => {
   };
 };
 
+const readExistingSummary = async (targetPath) => {
+  try {
+    return JSON.parse(await readFile(targetPath, 'utf8'));
+  } catch {
+    return null;
+  }
+};
+
 export const generateAiSummary = async ({
   apiKey = process.env.DEEPSEEK_API_KEY,
   trainingGoal = process.env.RUNNING_TRAINING_GOAL || defaultTrainingGoal,
   inputPath = activitiesPath,
   targetPath = outputPath,
+  force = false,
 } = {}) => {
   const activities = JSON.parse(await readFile(inputPath, 'utf8'));
   const summary = summarizeActivities(activities);
+
+  if (!force) {
+    const existing = await readExistingSummary(targetPath);
+    const isUnchanged =
+      existing &&
+      existing.sourceRunCount === summary.sourceRunCount &&
+      String(existing.sourceLatestRunId ?? '') ===
+        String(summary.sourceLatestRunId ?? '') &&
+      existing.trainingGoal === trainingGoal &&
+      Array.isArray(existing.items) &&
+      existing.items.length > 0 &&
+      (!apiKey || existing.source === 'deepseek');
+
+    if (isUnchanged) {
+      return { ...existing, skipped: true };
+    }
+  }
+
   let result = buildFallbackSummary(summary, null, trainingGoal);
 
   if (apiKey) {
@@ -336,7 +364,11 @@ export const generateAiSummary = async ({
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   generateAiSummary()
     .then((result) => {
-      console.log(`AI summary generated from ${result.source}`);
+      console.log(
+        result.skipped
+          ? `AI summary unchanged (${result.source}), skipped`
+          : `AI summary generated from ${result.source}`
+      );
     })
     .catch((error) => {
       console.error(error);

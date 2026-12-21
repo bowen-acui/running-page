@@ -7,11 +7,15 @@ const GithubSvg = lazy(() => loadSvgComponent(totalStat, './github.svg'));
 
 const SVGStat = () => {
   useEffect(() => {
+    let cleanup: (() => void) | undefined;
     const timer = setTimeout(() => {
-      initSvgColorAdjustments();
+      cleanup = initSvgColorAdjustments();
     }, 100);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      cleanup?.();
+    };
   }, []);
 
   return (

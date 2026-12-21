@@ -1,9 +1,15 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { useSearchParams } from 'react-router-dom';
 import styles from './style.module.css';
 import useActivities from '@/hooks/useActivities';
 import getSiteMetadata from '@/hooks/useSiteMetadata';
-import SharePoster from '@/components/SharePoster';
 import { isRunActivity } from '@/utils/utils';
 import {
   buildMonthPoster,
@@ -44,6 +50,8 @@ import type {
   RunPoint,
   StaticAiSummary,
 } from './model';
+
+const SharePoster = lazy(() => import('@/components/SharePoster'));
 
 const ActivityList: React.FC = () => {
   const { activities } = useActivities();
@@ -170,71 +178,92 @@ const ActivityList: React.FC = () => {
   );
   const [isSharing, setIsSharing] = useState(false);
   // The cover follows whatever the page is showing: a month view shares that
-  // month, the year view shares the year.
+  // month, the year view shares the year. Only compute when the share sheet opens.
   const posterContent = useMemo(
     () =>
-      selectedMonth
-        ? buildMonthPoster(activities, year, selectedMonth, athlete)
-        : buildYearPoster(activities, year, athlete),
-    [activities, year, selectedMonth, athlete]
+      isSharing
+        ? selectedMonth
+          ? buildMonthPoster(activities, year, selectedMonth, athlete)
+          : buildYearPoster(activities, year, athlete)
+        : null,
+    [isSharing, activities, year, selectedMonth, athlete]
   );
   const posterRuns = useMemo(() => {
+    if (!isSharing) return [];
     const visibleIds = new Set(visibleRuns.map((run) => run.id));
     return activities
       .filter(
         (activity) => isRunActivity(activity) && visibleIds.has(activity.run_id)
       )
       .sort((a, b) => b.start_date_local.localeCompare(a.start_date_local));
-  }, [activities, visibleRuns]);
-  const selectYearView = () => {
+  }, [isSharing, activities, visibleRuns]);
+  const selectYearView = useCallback(() => {
     setSearchParams({ year: String(year) });
     setSelectedDetail(null);
-  };
-  const selectYearValue = (nextYear: number) => {
-    setSearchParams((current) => {
-      const next = new URLSearchParams(current);
-      next.set('year', String(nextYear));
-      return next;
-    });
-    setSelectedDetail(null);
-  };
-  const selectMonthView = () => {
+  }, [setSearchParams, year]);
+  const selectYearValue = useCallback(
+    (nextYear: number) => {
+      setSearchParams((current) => {
+        const next = new URLSearchParams(current);
+        next.set('year', String(nextYear));
+        return next;
+      });
+      setSelectedDetail(null);
+    },
+    [setSearchParams]
+  );
+  const selectMonthView = useCallback(() => {
     const month = selectedMonth ?? yearRuns[0]?.month;
     if (!month) return;
     setSearchParams({ year: String(year), month: String(month) });
     setSelectedDetail(null);
-  };
-  const toggleMonth = (month: MonthSummary, isSelected: boolean) => {
-    if (isSelected) {
-      selectYearView();
-      return;
-    }
-    setSearchParams({ year: String(year), month: String(month.month) });
-    setSelectedDetail(
-      buildMonthDetailCard(
-        month,
-        month.count > 0
-          ? '当前视图已切换到这个月份。'
-          : '这个月份还没有跑步记录。'
-      )
-    );
-  };
-  const selectDay = (cell: DailyCell) =>
-    setSelectedDetail(buildDayDetailCard(cell));
-  const selectPaceRun = (run: RunPoint) =>
-    setSelectedDetail(buildRunDetailCard('Pace Note', run));
-  const selectHeartRun = (run: RunPoint, rate: number) =>
-    setSelectedDetail(buildHeartDetailCard(run, rate));
-  const selectHabit = (
-    eyebrow: string,
-    title: string,
-    subtitle: string,
-    count: number,
-    totalCount: number
-  ) =>
-    setSelectedDetail(
-      buildHabitDetailCard(eyebrow, title, subtitle, count, totalCount)
-    );
+  }, [selectedMonth, yearRuns, setSearchParams, year]);
+  const toggleMonth = useCallback(
+    (month: MonthSummary, isSelected: boolean) => {
+      if (isSelected) {
+        selectYearView();
+        return;
+      }
+      setSearchParams({ year: String(year), month: String(month.month) });
+      setSelectedDetail(
+        buildMonthDetailCard(
+          month,
+          month.count > 0
+            ? '当前视图已切换到这个月份。'
+            : '这个月份还没有跑步记录。'
+        )
+      );
+    },
+    [selectYearView, setSearchParams, year]
+  );
+  const selectDay = useCallback(
+    (cell: DailyCell) => setSelectedDetail(buildDayDetailCard(cell)),
+    []
+  );
+  const selectPaceRun = useCallback(
+    (run: RunPoint) => setSelectedDetail(buildRunDetailCard('Pace Note', run)),
+    []
+  );
+  const selectHeartRun = useCallback(
+    (run: RunPoint, rate: number) =>
+      setSelectedDetail(buildHeartDetailCard(run, rate)),
+    []
+  );
+  const selectHabit = useCallback(
+    (
+      eyebrow: string,
+      title: string,
+      subtitle: string,
+      count: number,
+      totalCount: number
+    ) =>
+      setSelectedDetail(
+        buildHabitDetailCard(eyebrow, title, subtitle, count, totalCount)
+      ),
+    []
+  );
+  const handleShare = useCallback(() => setIsSharing(true), []);
+  const handleCloseShare = useCallback(() => setIsSharing(false), []);
 
   if (!yearRuns.length) {
     return (
@@ -254,7 +283,7 @@ const ActivityList: React.FC = () => {
         onSelectYearValue={selectYearValue}
         onSelectYear={selectYearView}
         onSelectMonth={selectMonthView}
-        onShare={() => setIsSharing(true)}
+        onShare={handleShare}
       />
 
       <ContextStrip
@@ -314,14 +343,16 @@ const ActivityList: React.FC = () => {
         selectedMonth={selectedMonth}
       />
 
-      {isSharing && (
-        <SharePoster
-          content={posterContent}
-          runs={posterRuns}
-          athlete={athlete}
-          periodLabel={selectedMonth ? '本月' : '全年'}
-          onClose={() => setIsSharing(false)}
-        />
+      {isSharing && posterContent && (
+        <Suspense fallback={null}>
+          <SharePoster
+            content={posterContent}
+            runs={posterRuns}
+            athlete={athlete}
+            periodLabel={selectedMonth ? '本月' : '全年'}
+            onClose={handleCloseShare}
+          />
+        </Suspense>
       )}
     </main>
   );

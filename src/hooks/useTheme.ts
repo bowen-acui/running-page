@@ -59,19 +59,16 @@ const subscribeToThemeChanges = (onStoreChange: () => void) => {
     }
   };
 
+  const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
   window.addEventListener(THEME_CHANGE_EVENT, handleThemeChange);
   window.addEventListener('storage', handleStorageChange);
-  window
-    .matchMedia('(prefers-color-scheme: dark)')
-    .addEventListener('change', handleThemeChange);
+  mediaQuery.addEventListener('change', handleThemeChange);
 
   return () => {
     observer.disconnect();
     window.removeEventListener(THEME_CHANGE_EVENT, handleThemeChange);
     window.removeEventListener('storage', handleStorageChange);
-    window
-      .matchMedia('(prefers-color-scheme: dark)')
-      .removeEventListener('change', handleThemeChange);
+    mediaQuery.removeEventListener('change', handleThemeChange);
   };
 };
 

@@ -128,7 +128,7 @@ const extractCoordinate = (str: string): [number, number] | null => {
   return null;
 };
 
-const cities = chinaCities.map((c) => c.name);
+const citySet = new Set(chinaCities.map((c) => c.name));
 const locationCache = new Map<number, ReturnType<typeof locationForRun>>();
 // what about oversea?
 const locationForRun = (
@@ -151,12 +151,8 @@ const locationForRun = (
     const cityMatch = extractCities(location);
     const provinceMatch = location.match(/[\u4e00-\u9fa5]{2,}(省|自治区)/);
 
-    if (cityMatch) {
-      city = cities.find((value) => cityMatch.includes(value)) as string;
-
-      if (!city) {
-        city = '';
-      }
+    if (cityMatch.length > 0) {
+      city = cityMatch.find((value) => citySet.has(value)) ?? '';
     }
     if (provinceMatch) {
       [province] = provinceMatch;

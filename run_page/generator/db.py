@@ -28,6 +28,37 @@ def randomword():
 options.default_user_agent = "running_page"
 # reverse the location (lat, lon) -> location detail
 g = Nominatim(user_agent=randomword())
+_GEOCODE_CACHE = {}
+
+
+def _reverse_geocode_cached(lat, lon):
+    grid_key = (round(float(lat), 3), round(float(lon), 3))
+    if grid_key in _GEOCODE_CACHE:
+        return _GEOCODE_CACHE[grid_key]
+    location_country = ""
+    try:
+        location_country = str(
+            g.reverse(
+                f"{lat}, {lon}",
+                language="zh-CN",  # type: ignore
+                timeout=15,
+            )
+        )
+    # limit (only for the first time)
+    except Exception:
+        try:
+            location_country = str(
+                g.reverse(
+                    f"{lat}, {lon}",
+                    language="zh-CN",  # type: ignore
+                    timeout=15,
+                )
+            )
+        except Exception:
+            pass
+    if location_country:
+        _GEOCODE_CACHE[grid_key] = location_country
+    return location_country
 
 
 ACTIVITY_KEYS = [
@@ -81,12 +112,14 @@ class Activity(Base):
         return out
 
 
-def update_or_create_activity(session, run_activity):
+def update_or_create_activity(session, run_activity, existing_activities=None):
     created = False
     try:
-        activity = (
-            session.query(Activity).filter_by(run_id=int(run_activity.id)).first()
-        )
+        run_id = int(run_activity.id)
+        if existing_activities is not None:
+            activity = existing_activities.get(run_id)
+        else:
+            activity = session.query(Activity).filter_by(run_id=run_id).first()
 
         current_elevation_gain = 0.0  # default value
 
@@ -106,27 +139,11 @@ def update_or_create_activity(session, run_activity):
             start_point = run_activity.start_latlng
             location_country = getattr(run_activity, "location_country", "")
             # or China for #176 to fix
-            if not location_country and start_point or location_country == "China":
-                try:
-                    location_country = str(
-                        g.reverse(
-                            f"{start_point.lat}, {start_point.lon}",
-                            language="zh-CN",  # type: ignore
-                            timeout=15,
-                        )
+            if (not location_country and start_point) or location_country == "China":
+                if start_point:
+                    location_country = _reverse_geocode_cached(
+                        start_point.lat, start_point.lon
                     )
-                # limit (only for the first time)
-                except Exception:
-                    try:
-                        location_country = str(
-                            g.reverse(
-                                f"{start_point.lat}, {start_point.lon}",
-                                language="zh-CN",  # type: ignore
-                                timeout=15,
-                            )
-                        )
-                    except Exception:
-                        pass
 
             activity = Activity(
                 run_id=run_activity.id,
@@ -147,6 +164,8 @@ def update_or_create_activity(session, run_activity):
                 ),
             )
             session.add(activity)
+            if existing_activities is not None:
+                existing_activities[run_id] = activity
             created = True
         else:
             activity.name = run_activity.name
