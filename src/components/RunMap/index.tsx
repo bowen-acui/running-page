@@ -63,6 +63,95 @@ type MapStyleLayer = {
   layout?: Record<string, unknown>;
 };
 
+// Keep continuous camera updates local. The page only needs the zoom
+// category during a gesture and the final camera for subsequent filters.
+const MapViewport = ({
+  camera,
+  setViewState,
+  ...props
+}: React.ComponentProps<typeof Map> & {
+  camera: IViewState;
+  setViewState: IRunMapProps['setViewState'];
+}) => {
+  const [motion, setMotion] = useState({ origin: camera, current: camera });
+  const current = motion.origin === camera ? motion.current : camera;
+
+  return (
+    <Map
+      {...props}
+      {...current}
+      onMove={({ viewState }) => {
+        const wasBigMap = (camera.zoom ?? 0) <= 3;
+        const isBigMap = viewState.zoom <= 3;
+        if (isBigMap !== wasBigMap) {
+          setViewState(viewState);
+        } else {
+          setMotion({ origin: camera, current: viewState });
+        }
+      }}
+      onMoveEnd={({ viewState }) => setViewState(viewState)}
+    />
+  );
+};
+
+// Only the animated source needs to render on each playback frame.
+const AnimatedRoute = ({
+  points,
+  isIndoorRun,
+  singleRunColor,
+  replay,
+}: {
+  points: Coordinate[];
+  isIndoorRun: boolean;
+  singleRunColor: string;
+  replay: number;
+}) => {
+  const [animatedPoints, setAnimatedPoints] = useState<Coordinate[]>([]);
+
+  useEffect(() => {
+    if (points.length < 2 || prefersReducedMotion()) return;
+    const animator = new RouteAnimator(points, setAnimatedPoints);
+    animator.start();
+    return () => animator.stop();
+  }, [points, replay]);
+
+  if (!animatedPoints.length) return null;
+  return (
+    <Source
+      id="animated-run"
+      type="geojson"
+      data={{
+        type: 'FeatureCollection',
+        features: [
+          {
+            type: 'Feature',
+            properties: { color: singleRunColor },
+            geometry: {
+              type: 'LineString',
+              coordinates: animatedPoints,
+            },
+          },
+        ],
+      }}
+    >
+      <Layer
+        id="animated-run"
+        type="line"
+        paint={{
+          'line-color': ['get', 'color'],
+          'line-width': isIndoorRun ? 2 : 3,
+          'line-opacity': 1,
+          'line-dasharray': isIndoorRun ? [4, 3] : [2, 0],
+        }}
+        layout={{
+          'line-join': 'round',
+          'line-cap': 'round',
+        }}
+      />
+    </Source>
+  );
+};
+
 const RunMap = ({
   title,
   viewState,
@@ -88,10 +177,13 @@ const RunMap = ({
   // Use the map theme hook to get the current map theme
   const currentMapTheme = useMapTheme();
   // Listen for theme changes to update single run color
-  useThemeChangeCounter();
+  const theme = useThemeChangeCounter();
 
   // Get theme-aware single run color that updates when theme changes
-  const singleRunColor = getRuntimeSingleRunColor();
+  const singleRunColor = useMemo(() => {
+    void theme;
+    return getRuntimeSingleRunColor();
+  }, [theme]);
 
   // Generate map style based on current theme
   const mapStyle = useMemo(
@@ -220,10 +312,7 @@ const RunMap = ({
     }
   }, [mapRef]);
 
-  // animation state (single run only)
-  const [animatedPoints, setAnimatedPoints] = useState<Coordinate[]>([]);
-  const routeAnimatorRef = useRef<RouteAnimator | null>(null);
-  const lastRouteKeyRef = useRef<string | null>(null);
+  const [mapReplay, setMapReplay] = useState(0);
 
   // Memoize filter arrays to prevent recreating them on every render
   const filterProvinces = useMemo(() => {
@@ -313,7 +402,6 @@ const RunMap = ({
     };
   }, []);
 
-  const initGeoDataLength = geoData.features.length;
   const isBigMap = (viewState.zoom ?? 0) <= 3;
 
   useEffect(() => {
@@ -331,17 +419,6 @@ const RunMap = ({
         });
     }
   }, [isBigMap, mapGeoData]);
-
-  let combinedGeoData = geoData;
-  if (isBigMap && IS_CHINESE && mapGeoData) {
-    // Show boundary and line together, combine geoData(only when not combine yet)
-    if (geoData.features.length === initGeoDataLength) {
-      combinedGeoData = {
-        type: 'FeatureCollection',
-        features: geoData.features.concat(mapGeoData.features),
-      };
-    }
-  }
 
   // Memoize expensive calculations
   const { isSingleRun, startLon, startLat, endLon, endLat, isIndoorRun } =
@@ -377,13 +454,6 @@ const RunMap = ({
     return USE_DASH_LINE && !isSingleRun && !isBigMap ? [2, 2] : [2, 0];
   }, [isSingleRun, isBigMap]);
 
-  const onMove = useCallback(
-    ({ viewState }: { viewState: IViewState }) => {
-      setViewState(viewState);
-    },
-    [setViewState]
-  );
-
   const style: React.CSSProperties = useMemo(
     () => ({
       width: '100%',
@@ -415,58 +485,6 @@ const RunMap = ({
     };
   }, []);
 
-  // start route animation using RouteAnimator
-  const startRouteAnimation = useCallback(() => {
-    if (!isSingleRun) return;
-    const points = geoData.features[0].geometry.coordinates as Coordinate[];
-    if (!points || points.length < 2) return;
-
-    // Respect the user's reduced-motion preference: the static route layer
-    // already shows the full track, so skip the draw animation entirely.
-    if (prefersReducedMotion()) return;
-
-    // Stop any existing animation
-    if (routeAnimatorRef.current) {
-      routeAnimatorRef.current.stop();
-    }
-
-    // Create new animator
-    routeAnimatorRef.current = new RouteAnimator(
-      points,
-      setAnimatedPoints,
-      () => {
-        routeAnimatorRef.current = null;
-      }
-    );
-
-    // Start animation
-    routeAnimatorRef.current.start();
-  }, [geoData, isSingleRun]);
-
-  // autoplay once when single run changes
-  useEffect(() => {
-    if (!isSingleRun) return;
-    const pts = geoData.features[0].geometry.coordinates as Coordinate[];
-    const key = `${pts.length}-${pts[0]?.join(',')}-${pts[pts.length - 1]?.join(',')}`;
-    if (key && key !== lastRouteKeyRef.current) {
-      lastRouteKeyRef.current = key;
-      startRouteAnimation();
-    }
-    // cleanup on unmount
-    return () => {
-      if (routeAnimatorRef.current) {
-        routeAnimatorRef.current.stop();
-      }
-    };
-  }, [geoData, isSingleRun, startRouteAnimation]);
-
-  // Force animation when animationTrigger changes (for table clicks)
-  useEffect(() => {
-    if (animationTrigger && animationTrigger > 0 && isSingleRun) {
-      startRouteAnimation();
-    }
-  }, [animationTrigger, isSingleRun, startRouteAnimation]);
-
   const handleMapClick = useCallback(
     (event: MapMouseEvent) => {
       // Clicking a route selects that run (same as clicking its table row)
@@ -478,37 +496,20 @@ const RunMap = ({
         return;
       }
       if (!isSingleRun) return;
-      startRouteAnimation();
+      setMapReplay((value) => value + 1);
     },
-    [isSingleRun, startRouteAnimation, locateActivity]
+    [isSingleRun, locateActivity]
   );
 
-  return (
-    <Map
-      {...viewState}
-      onMove={onMove}
-      onClick={handleMapClick}
-      interactiveLayerIds={['runs2', 'runs2-indoor']}
-      style={style}
-      mapStyle={mapStyle}
-      ref={mapRefCallback}
-      cooperativeGestures={isTouchDevice()}
-      mapboxAccessToken={mapboxAccessToken}
-    >
-      {mapError && (
-        <div className={styles.mapErrorNotification}>
-          <span>⚠️ {mapError}</span>
-          <button onClick={() => window.location.reload()}>Reload Page</button>
-          <a
-            href="https://github.com/bowen-acui/running-page/blob/main/README-CN.md#地图瓦片自定义"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Troubleshooting Guide
-          </a>
-        </div>
-      )}
-      <RunMapButtons changeYear={changeYear} thisYear={thisYear} />
+  const routeLayers = useMemo(() => {
+    const combinedGeoData: FeatureCollection<RPGeometry> =
+      isBigMap && IS_CHINESE && mapGeoData
+        ? {
+            type: 'FeatureCollection',
+            features: geoData.features.concat(mapGeoData.features),
+          }
+        : geoData;
+    return (
       <Source id="data" type="geojson" data={combinedGeoData}>
         <Layer
           id="province"
@@ -563,39 +564,53 @@ const RunMap = ({
           filter={['==', ['get', 'indoor'], true]}
         />
       </Source>
-      {isSingleRun && animatedPoints.length > 0 && (
-        <Source
-          id="animated-run"
-          type="geojson"
-          data={{
-            type: 'FeatureCollection',
-            features: [
-              {
-                type: 'Feature',
-                properties: { color: singleRunColor },
-                geometry: {
-                  type: 'LineString',
-                  coordinates: animatedPoints,
-                },
-              },
-            ],
-          }}
-        >
-          <Layer
-            id="animated-run"
-            type="line"
-            paint={{
-              'line-color': ['get', 'color'],
-              'line-width': isIndoorRun ? 2 : 3,
-              'line-opacity': 1,
-              'line-dasharray': isIndoorRun ? [4, 3] : [2, 0],
-            }}
-            layout={{
-              'line-join': 'round',
-              'line-cap': 'round',
-            }}
-          />
-        </Source>
+    );
+  }, [
+    geoData,
+    isBigMap,
+    mapGeoData,
+    filterProvinces,
+    filterCountries,
+    lights,
+    dash,
+    isSingleRun,
+  ]);
+
+  return (
+    <MapViewport
+      camera={viewState}
+      setViewState={setViewState}
+      onClick={handleMapClick}
+      interactiveLayerIds={['runs2', 'runs2-indoor']}
+      style={style}
+      mapStyle={mapStyle}
+      ref={mapRefCallback}
+      cooperativeGestures={isTouchDevice()}
+      mapboxAccessToken={mapboxAccessToken}
+    >
+      {mapError && (
+        <div className={styles.mapErrorNotification}>
+          <span>⚠️ {mapError}</span>
+          <button onClick={() => window.location.reload()}>Reload Page</button>
+          <a
+            href="https://github.com/bowen-acui/running-page/blob/main/README-CN.md#地图瓦片自定义"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Troubleshooting Guide
+          </a>
+        </div>
+      )}
+      <RunMapButtons changeYear={changeYear} thisYear={thisYear} />
+      {routeLayers}
+      {isSingleRun && (
+        <AnimatedRoute
+          key={geoData.features[0].properties?.run_id}
+          points={geoData.features[0].geometry.coordinates as Coordinate[]}
+          isIndoorRun={isIndoorRun}
+          singleRunColor={singleRunColor}
+          replay={(animationTrigger ?? 0) + mapReplay}
+        />
       )}
       {isSingleRun && (
         <RunMarker
@@ -615,7 +630,7 @@ const RunMap = ({
         position={'bottom-right'}
         style={{ opacity: 0.3 }}
       />
-    </Map>
+    </MapViewport>
   );
 };
 

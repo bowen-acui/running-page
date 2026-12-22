@@ -90,18 +90,15 @@ export const calculateVisiblePoints = (
   points: Coordinate[],
   segLens: number[],
   cum: number[],
-  targetDist: number
+  targetDist: number,
+  upTo = findSegmentIdx(cum, targetDist)
 ): Coordinate[] => {
-  const upTo = findSegmentIdx(cum, targetDist);
   const segStart = points[upTo];
   const segEnd = points[Math.min(upTo + 1, points.length - 1)];
   const segTotal = segLens[upTo] || 1;
   const segT = Math.max(0, Math.min(1, (targetDist - cum[upTo]) / segTotal));
 
-  const visiblePoints: Coordinate[] = [];
-  for (let i = 0; i <= upTo; i++) {
-    visiblePoints.push(points[i]);
-  }
+  const visiblePoints = points.slice(0, upTo + 1);
 
   if (segT > 0 && segT < 1) {
     const lon = segStart[0] + (segEnd[0] - segStart[0]) * segT;
@@ -143,7 +140,7 @@ export class RouteAnimator {
   constructor(
     points: Coordinate[],
     private onUpdate: (points: Coordinate[]) => void,
-    private onComplete: () => void,
+    private onComplete?: () => void,
     config: RouteAnimationConfig = {}
   ) {
     this.config = {
@@ -184,13 +181,13 @@ export class RouteAnimator {
   start(): void {
     if (this.total <= 0) {
       this.onUpdate([]);
-      this.onComplete();
+      this.onComplete?.();
       return;
     }
 
     // Start with first point
     this.onUpdate([this.simplified[0]]);
-    this.animationFrameId = requestAnimationFrame(this.step.bind(this));
+    this.animationFrameId = requestAnimationFrame(this.step);
   }
 
   stop(): void {
@@ -200,15 +197,15 @@ export class RouteAnimator {
     }
   }
 
-  private step(t: number): void {
+  private step = (t: number): void => {
     const frameInterval = 1000 / this.config.targetFps;
 
-    // Frame rate control
+    // Browser timestamps can alternate between 16.6 and 16.7 ms at 60 Hz.
     if (
-      t - this.state.lastFrameTime < frameInterval &&
+      t - this.state.lastFrameTime < frameInterval - 0.5 &&
       this.state.frameCount > 0
     ) {
-      this.animationFrameId = requestAnimationFrame(this.step.bind(this));
+      this.animationFrameId = requestAnimationFrame(this.step);
       return;
     }
 
@@ -222,7 +219,7 @@ export class RouteAnimator {
     if (p >= 1) {
       this.onUpdate(this.simplified);
       this.animationFrameId = null;
-      this.onComplete();
+      this.onComplete?.();
       return;
     }
 
@@ -235,7 +232,7 @@ export class RouteAnimator {
       Math.abs(p - this.state.lastT) < this.config.updateThreshold &&
       p < 0.98
     ) {
-      this.animationFrameId = requestAnimationFrame(this.step.bind(this));
+      this.animationFrameId = requestAnimationFrame(this.step);
       return;
     }
 
@@ -246,10 +243,11 @@ export class RouteAnimator {
       this.simplified,
       this.segLens,
       this.cum,
-      targetDist
+      targetDist,
+      upTo
     );
 
     this.onUpdate(visiblePoints);
-    this.animationFrameId = requestAnimationFrame(this.step.bind(this));
-  }
+    this.animationFrameId = requestAnimationFrame(this.step);
+  };
 }

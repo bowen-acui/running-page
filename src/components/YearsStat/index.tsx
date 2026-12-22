@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo } from 'react';
+import { memo, lazy, Suspense, useMemo } from 'react';
 import YearStat from '@/components/YearStat';
 import useActivities from '@/hooks/useActivities';
 import { yearSummaryStats } from '@assets/index';
@@ -64,4 +64,4 @@ const YearsStat = ({
   );
 };
 
-export default YearsStat;
+export default memo(YearsStat);

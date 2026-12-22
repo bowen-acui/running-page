@@ -49,9 +49,7 @@ export const pathForRun = (run: Activity): Coordinate[] => {
   }
 };
 
-const colorForRun = (run: Activity): string => {
-  const dynamicRunColor = getRuntimeRunColor();
-
+const colorForRun = (run: Activity, dynamicRunColor: string): string => {
   switch (run.type) {
     case 'Run': {
       if (run.subtype === 'indoor' || run.subtype === 'treadmill') {
@@ -83,25 +81,28 @@ const colorForRun = (run: Activity): string => {
 
 export const geoJsonForRuns = (
   runs: Activity[]
-): FeatureCollection<LineString> => ({
-  type: 'FeatureCollection',
-  features: runs.map((run) => {
-    const points = pathForRun(run);
-    const color = colorForRun(run);
-    return {
-      type: 'Feature',
-      properties: {
-        color: color,
-        run_id: run.run_id,
-        indoor: run.subtype === 'indoor' || run.subtype === 'treadmill',
-      },
-      geometry: {
-        type: 'LineString',
-        coordinates: points,
-      },
-    };
-  }),
-});
+): FeatureCollection<LineString> => {
+  const dynamicRunColor = getRuntimeRunColor();
+  return {
+    type: 'FeatureCollection',
+    features: runs.map((run) => {
+      const points = pathForRun(run);
+      const color = colorForRun(run, dynamicRunColor);
+      return {
+        type: 'Feature',
+        properties: {
+          color: color,
+          run_id: run.run_id,
+          indoor: run.subtype === 'indoor' || run.subtype === 'treadmill',
+        },
+        geometry: {
+          type: 'LineString',
+          coordinates: points,
+        },
+      };
+    }),
+  };
+};
 
 let worldGeoJsonPromise: Promise<FeatureCollection<RPGeometry>> | undefined;
 

@@ -3,7 +3,6 @@ import { useSearchParams } from 'react-router-dom';
 import styles from './style.module.css';
 import useActivities from '@/hooks/useActivities';
 import getSiteMetadata from '@/hooks/useSiteMetadata';
-import SharePoster from '@/components/SharePoster';
 import { isRunActivity } from '@/utils/utils';
 import {
   buildMonthPoster,
@@ -44,6 +43,8 @@ import type {
   RunPoint,
   StaticAiSummary,
 } from './model';
+
+const SharePoster = React.lazy(() => import('@/components/SharePoster'));
 
 const ActivityList: React.FC = () => {
   const { activities } = useActivities();
@@ -173,19 +174,22 @@ const ActivityList: React.FC = () => {
   // month, the year view shares the year.
   const posterContent = useMemo(
     () =>
-      selectedMonth
-        ? buildMonthPoster(activities, year, selectedMonth, athlete)
-        : buildYearPoster(activities, year, athlete),
-    [activities, year, selectedMonth, athlete]
+      !isSharing
+        ? null
+        : selectedMonth
+          ? buildMonthPoster(activities, year, selectedMonth, athlete)
+          : buildYearPoster(activities, year, athlete),
+    [isSharing, activities, year, selectedMonth, athlete]
   );
   const posterRuns = useMemo(() => {
+    if (!isSharing) return [];
     const visibleIds = new Set(visibleRuns.map((run) => run.id));
     return activities
       .filter(
         (activity) => isRunActivity(activity) && visibleIds.has(activity.run_id)
       )
       .sort((a, b) => b.start_date_local.localeCompare(a.start_date_local));
-  }, [activities, visibleRuns]);
+  }, [isSharing, activities, visibleRuns]);
   const selectYearView = () => {
     setSearchParams({ year: String(year) });
     setSelectedDetail(null);
@@ -314,14 +318,16 @@ const ActivityList: React.FC = () => {
         selectedMonth={selectedMonth}
       />
 
-      {isSharing && (
-        <SharePoster
-          content={posterContent}
-          runs={posterRuns}
-          athlete={athlete}
-          periodLabel={selectedMonth ? '本月' : '全年'}
-          onClose={() => setIsSharing(false)}
-        />
+      {posterContent && (
+        <React.Suspense fallback={<span role="status">正在加载封面…</span>}>
+          <SharePoster
+            content={posterContent}
+            runs={posterRuns}
+            athlete={athlete}
+            periodLabel={selectedMonth ? '本月' : '全年'}
+            onClose={() => setIsSharing(false)}
+          />
+        </React.Suspense>
       )}
     </main>
   );

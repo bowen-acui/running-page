@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from 'react';
+import { memo, lazy, Suspense, useEffect } from 'react';
 import { totalStat } from '@assets/index';
 import { loadSvgComponent } from '@/utils/svgUtils';
 import { initSvgColorAdjustments } from '@/utils/colorUtils';
@@ -23,4 +23,4 @@ const SVGStat = () => {
   );
 };
 
-export default SVGStat;
+export default memo(SVGStat);

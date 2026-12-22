@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import YearStat from '@/components/YearStat';
 import useActivities from '@/hooks/useActivities';
 import CitiesStat from './CitiesStat';
@@ -32,4 +33,4 @@ const LocationStat = ({
   );
 };
 
-export default LocationStat;
+export default memo(LocationStat);

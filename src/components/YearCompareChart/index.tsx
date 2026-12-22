@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import {
   CartesianGrid,
   Line,
@@ -146,4 +146,4 @@ const YearCompareChart = ({ year }: { year: string }) => {
   );
 };
 
-export default YearCompareChart;
+export default memo(YearCompareChart);

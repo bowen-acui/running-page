@@ -154,7 +154,6 @@ const Index = () => {
   // Animation states for replacing intervalIdRef
   const [isAnimating, setIsAnimating] = useState(false);
   const [currentAnimationIndex, setCurrentAnimationIndex] = useState(0);
-  const [animationRuns, setAnimationRuns] = useState<Activity[]>([]);
   const [currentFilter, setCurrentFilter] = useState<{
     item: string;
     func: (_run: Activity, _value: string) => boolean;
@@ -173,9 +172,6 @@ const Index = () => {
   const [shouldRenderMap, setShouldRenderMap] = useState(false);
   const mapPanelRef = useRef<HTMLDivElement | null>(null);
   const geoUtilsRef = useRef<Promise<GeoUtilsModule> | null>(null);
-  const geoJsonForRunsRef = useRef<GeoUtilsModule['geoJsonForRuns'] | null>(
-    null
-  );
   const currentGeoDataRef =
     useRef<FeatureCollection<LineString>>(EMPTY_GEO_DATA);
   const locateRequestRef = useRef(0);
@@ -223,49 +219,28 @@ const Index = () => {
   // Use useInterval for animation instead of intervalIdRef
   useInterval(
     () => {
-      if (!isAnimating || currentAnimationIndex >= animationRuns.length) {
+      const data = currentGeoDataRef.current;
+      const count = data.features.length;
+      const nextIndex = currentAnimationIndex + Math.ceil(count / 8);
+      if (nextIndex >= count) {
         setIsAnimating(false);
-        setAnimatedGeoData(currentGeoDataRef.current);
+        setAnimatedGeoData(data);
         return;
       }
-
-      const geoJsonForRuns = geoJsonForRunsRef.current;
-      if (!geoJsonForRuns) {
-        setIsAnimating(false);
-        return;
-      }
-
-      const runsNum = animationRuns.length;
-      const sliceNum = runsNum >= 8 ? Math.ceil(runsNum / 8) : 1;
-      const nextIndex = Math.min(currentAnimationIndex + sliceNum, runsNum);
-      const tempRuns = animationRuns.slice(0, nextIndex);
-      setAnimatedGeoData(geoJsonForRuns(tempRuns));
+      setAnimatedGeoData({
+        ...data,
+        features: data.features.slice(0, nextIndex),
+      });
       setCurrentAnimationIndex(nextIndex);
-
-      if (nextIndex >= runsNum) {
-        setIsAnimating(false);
-        setAnimatedGeoData(currentGeoDataRef.current);
-      }
     },
     isAnimating ? 300 : null
   );
 
-  // Helper function to start animation
-  const startAnimation = useCallback((runsToAnimate: Activity[]) => {
-    const geoJsonForRuns = geoJsonForRunsRef.current;
-    if (!geoJsonForRuns) {
-      return;
-    }
-    if (runsToAnimate.length === 0 || prefersReducedMotion()) {
-      setAnimatedGeoData(currentGeoDataRef.current);
-      return;
-    }
-
-    const sliceNum =
-      runsToAnimate.length >= 8 ? Math.ceil(runsToAnimate.length / 8) : 1;
-    setAnimationRuns(runsToAnimate);
-    setCurrentAnimationIndex(sliceNum);
-    setIsAnimating(true);
+  const startAnimation = useCallback(() => {
+    const count = currentGeoDataRef.current.features.length;
+    const step = Math.ceil(count / 8);
+    setCurrentAnimationIndex(step);
+    setIsAnimating(step * 2 < count && !prefersReducedMotion());
   }, []);
 
   const changeByItem = useCallback(
@@ -356,7 +331,6 @@ const Index = () => {
         if (requestId !== locateRequestRef.current) {
           return;
         }
-        geoJsonForRunsRef.current = geoJsonForRuns;
 
         const selectedGeoData = geoJsonForRuns(selectedRuns);
         const selectedBounds = getBoundsForGeoData(selectedGeoData);
@@ -441,7 +415,6 @@ const Index = () => {
       }
 
       void themeChangeCounter;
-      geoJsonForRunsRef.current = geoJsonForRuns;
       const nextGeoData = geoJsonForRuns(runs);
       currentGeoDataRef.current = nextGeoData;
       const nextBounds = getBoundsForGeoData(nextGeoData);
@@ -454,7 +427,7 @@ const Index = () => {
 
       frameId = requestAnimationFrame(() => {
         if (!isCancelled && requestId === locateRequestRef.current) {
-          startAnimation(runs);
+          startAnimation();
         }
       });
     })();
@@ -548,34 +521,39 @@ const Index = () => {
 
   const { theme } = useTheme();
   const summaryLink = navLinks.find((link) => link.name === 'Summary');
-  const recentRunsCard = (
-    <section className="mt-2 rounded-[1.7rem] border border-[color:var(--color-primary)]/8 bg-[color-mix(in_srgb,var(--color-background)_92%,var(--color-run-row-hover-background)_8%)] p-4 text-[color:var(--color-text-primary)] sm:p-5 lg:mr-6">
-      <h2 className="text-sm font-semibold tracking-[0.02em]">近期跑步</h2>
-      <div className="mt-4 flex items-end justify-between gap-3">
-        <div>
-          <p className="text-xs text-[color:var(--color-run-date)]/72">本周</p>
-          <p className="mt-1 flex items-baseline gap-1">
-            <strong className="text-[2rem] leading-none font-[family:var(--font-display)] font-semibold tabular-nums">
-              {thisWeekRunCount}
-            </strong>
-            <span className="text-sm text-[color:var(--color-run-date)]/76">
-              次
-            </span>
-          </p>
+  const recentRunsCard = useMemo(
+    () => (
+      <section className="mt-2 rounded-[1.7rem] border border-[color:var(--color-primary)]/8 bg-[color-mix(in_srgb,var(--color-background)_92%,var(--color-run-row-hover-background)_8%)] p-4 text-[color:var(--color-text-primary)] sm:p-5 lg:mr-6">
+        <h2 className="text-sm font-semibold tracking-[0.02em]">近期跑步</h2>
+        <div className="mt-4 flex items-end justify-between gap-3">
+          <div>
+            <p className="text-xs text-[color:var(--color-run-date)]/72">
+              本周
+            </p>
+            <p className="mt-1 flex items-baseline gap-1">
+              <strong className="text-[2rem] leading-none font-[family:var(--font-display)] font-semibold tabular-nums">
+                {thisWeekRunCount}
+              </strong>
+              <span className="text-sm text-[color:var(--color-run-date)]/76">
+                次
+              </span>
+            </p>
+          </div>
+          <div className="min-w-0 text-right">
+            <p className="text-xs text-[color:var(--color-run-date)]/72">
+              最近活动
+            </p>
+            <time
+              dateTime={lastSyncedAt?.replace(' ', 'T')}
+              className="mt-1 block text-sm font-medium whitespace-nowrap tabular-nums"
+            >
+              {formatActivityTime(lastSyncedAt)}
+            </time>
+          </div>
         </div>
-        <div className="min-w-0 text-right">
-          <p className="text-xs text-[color:var(--color-run-date)]/72">
-            最近活动
-          </p>
-          <time
-            dateTime={lastSyncedAt?.replace(' ', 'T')}
-            className="mt-1 block text-sm font-medium whitespace-nowrap tabular-nums"
-          >
-            {formatActivityTime(lastSyncedAt)}
-          </time>
-        </div>
-      </div>
-    </section>
+      </section>
+    ),
+    [lastSyncedAt, thisWeekRunCount]
   );
   return (
     <Layout>
