@@ -27,9 +27,10 @@ const resolveThemePreference = (preference: ThemePreference): Theme =>
 
 const getCurrentThemeSnapshot = (): Theme => {
   if (typeof window === 'undefined') return 'dark';
-  return document.documentElement.getAttribute('data-theme') === 'light'
-    ? 'light'
-    : 'dark';
+  const theme = document.documentElement.getAttribute('data-theme');
+  return theme === 'light' || theme === 'dark'
+    ? theme
+    : resolveThemePreference(getStoredThemePreference());
 };
 
 const subscribeToThemeChanges = (onStoreChange: () => void) => {

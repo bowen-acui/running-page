@@ -19,7 +19,6 @@ import YearsStat from '@/components/YearsStat';
 import BrandTitle from '@/components/BrandTitle';
 import useActivities from '@/hooks/useActivities';
 import getSiteMetadata from '@/hooks/useSiteMetadata';
-import { useInterval } from '@/hooks/useInterval';
 import { IS_CHINESE } from '@/utils/const';
 import {
   Activity,
@@ -28,7 +27,6 @@ import {
   filterTitleRuns,
   filterYearRuns,
   isRunActivity,
-  prefersReducedMotion,
   scrollToMap,
   sortDateFunc,
   titleForShow,
@@ -158,9 +156,6 @@ const Index = () => {
   );
   const [runIndex, setRunIndex] = useState(-1);
   const [title, setTitle] = useState('');
-  // Animation states for replacing intervalIdRef
-  const [isAnimating, setIsAnimating] = useState(false);
-  const [currentAnimationIndex, setCurrentAnimationIndex] = useState(0);
   const [currentFilter, setCurrentFilter] = useState<{
     item: string;
     func: (_run: Activity, _value: string) => boolean;
@@ -180,8 +175,6 @@ const Index = () => {
   const [shouldRenderMap, setShouldRenderMap] = useState(false);
   const mapPanelRef = useRef<HTMLDivElement | null>(null);
   const geoUtilsRef = useRef<Promise<GeoUtilsModule> | null>(null);
-  const currentGeoDataRef =
-    useRef<FeatureCollection<LineString>>(EMPTY_GEO_DATA);
   const locateRequestRef = useRef(0);
   const isSingleRunView = singleRunId !== null;
   const isMapExpanded = !isMapCollapsed || isSingleRunView;
@@ -221,36 +214,8 @@ const Index = () => {
 
   const [viewState, setViewState] = useState<IViewState>(DEFAULT_VIEW_STATE);
 
-  // Add state for animated geoData to handle the animation effect
-  const [animatedGeoData, setAnimatedGeoData] =
+  const [geoData, setGeoData] =
     useState<FeatureCollection<LineString>>(EMPTY_GEO_DATA);
-
-  // Use useInterval for animation instead of intervalIdRef
-  useInterval(
-    () => {
-      const data = currentGeoDataRef.current;
-      const count = data.features.length;
-      const nextIndex = currentAnimationIndex + Math.ceil(count / 8);
-      if (nextIndex >= count) {
-        setIsAnimating(false);
-        setAnimatedGeoData(data);
-        return;
-      }
-      setAnimatedGeoData({
-        ...data,
-        features: data.features.slice(0, nextIndex),
-      });
-      setCurrentAnimationIndex(nextIndex);
-    },
-    isAnimating ? 300 : null
-  );
-
-  const startAnimation = useCallback(() => {
-    const count = currentGeoDataRef.current.features.length;
-    const step = Math.ceil(count / 8);
-    setCurrentAnimationIndex(step);
-    setIsAnimating(step * 2 < count && !prefersReducedMotion());
-  }, []);
 
   const changeByItem = useCallback(
     (
@@ -265,7 +230,6 @@ const Index = () => {
       }
       setCurrentFilter({ item, func });
       setRunIndex(-1);
-      setIsAnimating(false);
       setTitle(`${item} ${name} Running Heatmap`);
       // Reflect the filter in the URL so the view is shareable; this also
       // resets any single-run state since the hash no longer starts with run_
@@ -335,10 +299,8 @@ const Index = () => {
 
         const selectedGeoData = geoJsonForRuns(selectedRuns);
         const selectedBounds = getBoundsForGeoData(selectedGeoData);
-        currentGeoDataRef.current = selectedGeoData;
 
-        setIsAnimating(false);
-        setAnimatedGeoData(selectedGeoData);
+        setGeoData(selectedGeoData);
 
         if (runId !== null) {
           setAnimationTrigger((prev) => prev + 1);
@@ -355,8 +317,7 @@ const Index = () => {
       loadGeoUtils,
       runs,
       setRunIndex,
-      setIsAnimating,
-      setAnimatedGeoData,
+      setGeoData,
       setAnimationTrigger,
       setViewState,
       setTitle,
@@ -391,7 +352,6 @@ const Index = () => {
     }
 
     let isCancelled = false;
-    let frameId: number | null = null;
     const requestId = locateRequestRef.current;
 
     void (async () => {
@@ -402,36 +362,19 @@ const Index = () => {
 
       void themeChangeCounter;
       const nextGeoData = geoJsonForRuns(runs);
-      currentGeoDataRef.current = nextGeoData;
       const nextBounds = getBoundsForGeoData(nextGeoData);
 
       setViewState((prev) => ({
         ...prev,
         ...nextBounds,
       }));
-      setAnimatedGeoData(nextGeoData);
-
-      frameId = requestAnimationFrame(() => {
-        if (!isCancelled && requestId === locateRequestRef.current) {
-          startAnimation();
-        }
-      });
+      setGeoData(nextGeoData);
     })();
 
     return () => {
       isCancelled = true;
-      if (frameId !== null) {
-        cancelAnimationFrame(frameId);
-      }
     };
-  }, [
-    loadGeoUtils,
-    runs,
-    shouldDisplayMap,
-    singleRunId,
-    startAnimation,
-    themeChangeCounter,
-  ]);
+  }, [loadGeoUtils, runs, shouldDisplayMap, singleRunId, themeChangeCounter]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -633,7 +576,7 @@ const Index = () => {
                 <RunMap
                   title={title}
                   viewState={viewState}
-                  geoData={animatedGeoData}
+                  geoData={geoData}
                   setViewState={setViewState}
                   changeYear={changeYear}
                   thisYear={year}

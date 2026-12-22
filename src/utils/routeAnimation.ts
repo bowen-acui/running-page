@@ -45,25 +45,18 @@ export const simplifyRoute = (
 export const calculateSegmentLengths = (
   points: Coordinate[]
 ): {
-  segLens: number[];
   total: number;
   cum: number[];
 } => {
-  const segLens: number[] = [];
+  const cum = [0];
   let total = 0;
 
   for (let i = 1; i < points.length; i++) {
-    const d = haversine(points[i - 1], points[i]);
-    segLens.push(d);
-    total += d;
+    total += haversine(points[i - 1], points[i]);
+    cum.push(total);
   }
 
-  const cum: number[] = [0];
-  for (let i = 0; i < segLens.length; i++) {
-    cum.push(cum[i] + segLens[i]);
-  }
-
-  return { segLens, total, cum };
+  return { total, cum };
 };
 
 // Binary search to find segment index for target distance
@@ -85,30 +78,6 @@ export const findSegmentIdx = (cum: number[], targetDist: number): number => {
   return Math.max(0, Math.min(cum.length - 2, left));
 };
 
-// Calculate visible points for current animation progress
-export const calculateVisiblePoints = (
-  points: Coordinate[],
-  segLens: number[],
-  cum: number[],
-  targetDist: number,
-  upTo = findSegmentIdx(cum, targetDist)
-): Coordinate[] => {
-  const segStart = points[upTo];
-  const segEnd = points[Math.min(upTo + 1, points.length - 1)];
-  const segTotal = segLens[upTo] || 1;
-  const segT = Math.max(0, Math.min(1, (targetDist - cum[upTo]) / segTotal));
-
-  const visiblePoints = points.slice(0, upTo + 1);
-
-  if (segT > 0 && segT < 1) {
-    const lon = segStart[0] + (segEnd[0] - segStart[0]) * segT;
-    const lat = segStart[1] + (segEnd[1] - segStart[1]) * segT;
-    visiblePoints.push([lon, lat]);
-  }
-
-  return visiblePoints;
-};
-
 export interface RouteAnimationConfig {
   speedMps?: number;
   minDuration?: number;
@@ -126,9 +95,6 @@ export interface RouteAnimationState {
 }
 
 export class RouteAnimator {
-  private points: Coordinate[];
-  private simplified: Coordinate[];
-  private segLens: number[];
   private total: number;
   private cum: number[];
   private duration: number;
@@ -139,7 +105,7 @@ export class RouteAnimator {
 
   constructor(
     points: Coordinate[],
-    private onUpdate: (points: Coordinate[]) => void,
+    private onUpdate: (progress: number) => void,
     private onComplete?: () => void,
     config: RouteAnimationConfig = {}
   ) {
@@ -153,11 +119,8 @@ export class RouteAnimator {
       ...config,
     };
 
-    this.points = points;
-    this.simplified = simplifyRoute(points, this.config.minDistance);
-
-    const { segLens, total, cum } = calculateSegmentLengths(this.simplified);
-    this.segLens = segLens;
+    const simplified = simplifyRoute(points, this.config.minDistance);
+    const { total, cum } = calculateSegmentLengths(simplified);
     this.total = total;
     this.cum = cum;
 
@@ -180,13 +143,13 @@ export class RouteAnimator {
 
   start(): void {
     if (this.total <= 0) {
-      this.onUpdate([]);
+      this.onUpdate(0);
       this.onComplete?.();
       return;
     }
 
     // Start with first point
-    this.onUpdate([this.simplified[0]]);
+    this.onUpdate(0);
     this.animationFrameId = requestAnimationFrame(this.step);
   }
 
@@ -212,12 +175,12 @@ export class RouteAnimator {
     this.state.lastFrameTime = t;
     this.state.frameCount++;
 
-    const elapsed = t - this.startTime;
+    const elapsed = Math.max(0, t - this.startTime);
     const p = Math.min(1, elapsed / this.duration);
 
     // Animation complete
     if (p >= 1) {
-      this.onUpdate(this.simplified);
+      this.onUpdate(1);
       this.animationFrameId = null;
       this.onComplete?.();
       return;
@@ -239,15 +202,7 @@ export class RouteAnimator {
     this.state.lastUpTo = upTo;
     this.state.lastT = p;
 
-    const visiblePoints = calculateVisiblePoints(
-      this.simplified,
-      this.segLens,
-      this.cum,
-      targetDist,
-      upTo
-    );
-
-    this.onUpdate(visiblePoints);
+    this.onUpdate(p);
     this.animationFrameId = requestAnimationFrame(this.step);
   };
 }

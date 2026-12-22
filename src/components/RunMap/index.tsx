@@ -15,6 +15,7 @@ import Map, {
   MapInstance,
   MapMouseEvent,
 } from 'react-map-gl/mapbox';
+import { useInterval } from '@/hooks/useInterval';
 import useActivities from '@/hooks/useActivities';
 import {
   IS_CHINESE,
@@ -106,39 +107,37 @@ const AnimatedRoute = ({
   singleRunColor: string;
   replay: number;
 }) => {
-  const [animatedPoints, setAnimatedPoints] = useState<Coordinate[]>([]);
+  const [progress, setProgress] = useState(0);
+  const data = useMemo<FeatureCollection>(
+    () => ({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: { color: singleRunColor },
+          geometry: { type: 'LineString', coordinates: points },
+        },
+      ],
+    }),
+    [points, singleRunColor]
+  );
 
   useEffect(() => {
-    if (points.length < 2 || prefersReducedMotion()) return;
-    const animator = new RouteAnimator(points, setAnimatedPoints);
+    if (points.length < 2) return;
+    const animator = new RouteAnimator(points, setProgress);
     animator.start();
     return () => animator.stop();
   }, [points, replay]);
 
-  if (!animatedPoints.length) return null;
+  if (points.length < 2) return null;
   return (
-    <Source
-      id="animated-run"
-      type="geojson"
-      data={{
-        type: 'FeatureCollection',
-        features: [
-          {
-            type: 'Feature',
-            properties: { color: singleRunColor },
-            geometry: {
-              type: 'LineString',
-              coordinates: animatedPoints,
-            },
-          },
-        ],
-      }}
-    >
+    <Source id="animated-run" type="geojson" lineMetrics data={data}>
       <Layer
         id="animated-run"
         type="line"
         paint={{
           'line-color': ['get', 'color'],
+          'line-trim-offset': progress === 1 ? [0, 0] : [progress, 1],
           'line-width': isIndoorRun ? 2 : 3,
           'line-opacity': 1,
           'line-dasharray': isIndoorRun ? [4, 3] : [2, 0],
@@ -216,50 +215,11 @@ const RunMap = ({
     []
   );
 
-  // Update map when theme changes
-  useEffect(() => {
-    if (mapRef.current) {
-      const map = mapRef.current.getMap();
-      let restoreStyleTimer: ReturnType<typeof setTimeout> | undefined;
-
-      // Save current map state before changing style
-      const currentCenter = map.getCenter();
-      const currentZoom = map.getZoom();
-      const currentBearing = map.getBearing();
-      const currentPitch = map.getPitch();
-
-      // Apply new style
-      map.setStyle(mapStyle);
-
-      // Create a stable handler for style.load to ensure proper cleanup
-      const handleStyleLoad = () => {
-        // Add a small delay to ensure style is fully loaded
-        restoreStyleTimer = setTimeout(() => {
-          try {
-            // Restore map view state
-            map.setCenter(currentCenter);
-            map.setZoom(currentZoom);
-            map.setBearing(currentBearing);
-            map.setPitch(currentPitch);
-
-            // Reapply layer visibility settings with current lights state
-            switchLayerVisibility(map, lightsRef.current);
-          } catch (error) {
-            console.warn('Error applying map style changes:', error);
-          }
-        }, 100);
-      };
-
-      // Use once to automatically remove the listener after it fires
-      map.once('style.load', handleStyleLoad);
-      return () => {
-        map.off('style.load', handleStyleLoad);
-        if (restoreStyleTimer) {
-          clearTimeout(restoreStyleTimer);
-        }
-      };
-    }
-  }, [mapStyle, switchLayerVisibility]);
+  // react-map-gl applies mapStyle. Wait for the initial load or a new style's
+  // first idle event before advancing the route animation.
+  const [loadedStyle, setLoadedStyle] = useState<string | null>(null);
+  const ready = loadedStyle === mapStyle;
+  const markReady = useCallback(() => setLoadedStyle(mapStyle), [mapStyle]);
 
   useEffect(() => {
     if (mapRef.current) {
@@ -341,14 +301,23 @@ const RunMap = ({
       }, 50);
       return () => clearTimeout(visibilityTimer);
     }
-  }, [lights, switchLayerVisibility]);
+  }, [lights, loadedStyle, switchLayerVisibility]);
 
   const mapRefCallback = useCallback(
     (ref: MapRef) => {
       if (ref !== null) {
         const map = ref.getMap();
         if (map && IS_CHINESE && !mapRef.current) {
-          map.addControl(new MapboxLanguage({ defaultLanguage: 'zh-Hans' }));
+          map.addControl(
+            new MapboxLanguage({
+              defaultLanguage: 'zh-Hans',
+              ...(MAP_TILE_VENDOR === 'mapcn' && {
+                languageSource: 'protomaps',
+                languageField: /^name:/,
+                getLanguageField: () => 'name:zh',
+              }),
+            })
+          );
         }
         // all style resources have been downloaded
         // and the first visually complete rendering of the base style has occurred.
@@ -501,14 +470,28 @@ const RunMap = ({
     [isSingleRun, locateActivity]
   );
 
+  const count = geoData.features.length;
+  const step = Math.ceil(count / 8);
+  const [batch, setBatch] = useState({ data: geoData, end: step });
+  const end = batch.data === geoData ? batch.end : step;
+  const reduceMotion = prefersReducedMotion();
+  const animate = count > 2 && !reduceMotion && end < count;
+  useInterval(
+    () => setBatch({ data: geoData, end: end + step }),
+    ready && animate ? 300 : null
+  );
+
   const routeLayers = useMemo(() => {
+    const routes = animate
+      ? { ...geoData, features: geoData.features.slice(0, end) }
+      : geoData;
     const combinedGeoData: FeatureCollection<RPGeometry> =
       isBigMap && IS_CHINESE && mapGeoData
         ? {
             type: 'FeatureCollection',
-            features: geoData.features.concat(mapGeoData.features),
+            features: routes.features.concat(mapGeoData.features),
           }
-        : geoData;
+        : routes;
     return (
       <Source id="data" type="geojson" data={combinedGeoData}>
         <Layer
@@ -567,6 +550,8 @@ const RunMap = ({
     );
   }, [
     geoData,
+    animate,
+    end,
     isBigMap,
     mapGeoData,
     filterProvinces,
@@ -584,6 +569,9 @@ const RunMap = ({
       interactiveLayerIds={['runs2', 'runs2-indoor']}
       style={style}
       mapStyle={mapStyle}
+      styleDiffing={MAP_TILE_VENDOR !== 'mapcn'}
+      onLoad={markReady}
+      onIdle={ready ? undefined : markReady}
       ref={mapRefCallback}
       cooperativeGestures={isTouchDevice()}
       mapboxAccessToken={mapboxAccessToken}
@@ -603,7 +591,7 @@ const RunMap = ({
       )}
       <RunMapButtons changeYear={changeYear} thisYear={thisYear} />
       {routeLayers}
-      {isSingleRun && (
+      {ready && isSingleRun && !reduceMotion && (
         <AnimatedRoute
           key={geoData.features[0].properties?.run_id}
           points={geoData.features[0].geometry.coordinates as Coordinate[]}
