@@ -38,7 +38,14 @@ import type { IViewState } from '@/utils/mapTypes';
 import { useTheme, useThemeChangeCounter } from '@/hooks/useTheme';
 
 const HASH_RUN_CHANGE_EVENT = 'running-page-hash-run-change';
-const RunMap = lazy(() => import('@/components/RunMap'));
+const RunMap = lazy(async () => {
+  // Fetch the renderer alongside the map UI, only when the map is requested.
+  const [component] = await Promise.all([
+    import('@/components/RunMap'),
+    import('mapbox-gl'),
+  ]);
+  return component;
+});
 const YearCompareChart = lazy(() => import('@/components/YearCompareChart'));
 
 const FILTER_FUNCS = {
@@ -168,6 +175,7 @@ const Index = () => {
 
   // Animation trigger for single runs - increment this to force animation replay
   const [animationTrigger, setAnimationTrigger] = useState(0);
+  const manuallyExpandedRef = useRef(false);
   const [isMapCollapsed, setIsMapCollapsed] = useState(isMobileViewport);
   const [shouldRenderMap, setShouldRenderMap] = useState(false);
   const mapPanelRef = useRef<HTMLDivElement | null>(null);
@@ -177,7 +185,8 @@ const Index = () => {
   const locateRequestRef = useRef(0);
   const isSingleRunView = singleRunId !== null;
   const isMapExpanded = !isMapCollapsed || isSingleRunView;
-  const shouldDisplayMap = shouldRenderMap || isSingleRunView;
+  const shouldDisplayMap =
+    isMapExpanded && (shouldRenderMap || isSingleRunView);
 
   // Memoize expensive calculations
   const runs = useMemo(() => {
@@ -292,43 +301,35 @@ const Index = () => {
   const locateActivity = useCallback(
     (runIds: RunIds) => {
       const requestId = ++locateRequestRef.current;
-      const ids = new Set(runIds);
-
-      const selectedRuns = !runIds.length
-        ? runs
-        : runs.filter((run: Activity) => ids.has(run.run_id));
-
-      if (!selectedRuns.length) {
-        return;
-      }
-
-      const lastRun = selectedRuns.slice().sort(sortDateFunc)[0];
-
-      if (!lastRun) {
-        return;
-      }
-
-      // Set runIndex for table highlighting when single run is selected
-      if (runIds.length === 1) {
-        const runId = runIds[0];
-        const runIdx = runs.findIndex((run) => run.run_id === runId);
-        setRunIndex(runIdx);
-      } else {
-        setRunIndex(-1);
-      }
-
-      // Update URL hash when a single run is located
-      if (runIds.length === 1) {
-        const runId = runIds[0];
+      const runId = runIds.length === 1 ? runIds[0] : null;
+      // A changed hash schedules the same lookup as a shared link or Back.
+      if (runId !== null && getRunIdFromHash() !== runId) {
         setRunHash(runId);
+        return;
+      }
+
+      let selectedRuns = runs;
+      if (runId !== null) {
+        const index = runs.findIndex((run) => run.run_id === runId);
+        if (index < 0) return;
+        setRunIndex(index);
+        selectedRuns = [runs[index]];
       } else {
-        // If multiple runs or no runs, clear the hash and single run state
+        if (runIds.length) {
+          const ids = new Set(runIds);
+          selectedRuns = runs.filter((run) => ids.has(run.run_id));
+        }
+        if (!selectedRuns.length) return;
+        setRunIndex(-1);
         clearRunHash();
       }
 
       void (async () => {
         const { geoJsonForRuns, getBoundsForGeoData } = await loadGeoUtils();
-        if (requestId !== locateRequestRef.current) {
+        if (
+          requestId !== locateRequestRef.current ||
+          getRunIdFromHash() !== runId
+        ) {
           return;
         }
 
@@ -339,14 +340,14 @@ const Index = () => {
         setIsAnimating(false);
         setAnimatedGeoData(selectedGeoData);
 
-        if (runIds.length === 1) {
+        if (runId !== null) {
           setAnimationTrigger((prev) => prev + 1);
         }
 
         setViewState({
           ...selectedBounds,
         });
-        setTitle(titleForShow(lastRun));
+        setTitle(titleForShow(selectedRuns[0]));
         scrollToMap();
       })();
     },
@@ -362,42 +363,27 @@ const Index = () => {
     ]
   );
 
-  // Auto locate activity when singleRunId is set and activities are loaded
-  // First, detect the run's year and switch to it if needed
   useEffect(() => {
-    if (singleRunId !== null && activities.length > 0) {
-      const frameId = requestAnimationFrame(() => {
-        const targetRun = activities.find((run) => run.run_id === singleRunId);
-        if (targetRun) {
-          const runYear = targetRun.start_date_local.slice(0, 4);
-          if (year !== runYear) {
-            setYear(runYear);
-            setCurrentFilter({ item: runYear, func: filterYearRuns });
-          }
-        } else {
-          // If run doesn't exist, clear the hash and show a warning
-          console.warn(`Run with ID ${singleRunId} not found in activities`);
-          window.history.replaceState(null, '', window.location.pathname);
-          notifyRunHashChange();
-        }
-      });
-      return () => cancelAnimationFrame(frameId);
-    }
-  }, [singleRunId, activities, year]);
-
-  useEffect(() => {
-    if (singleRunId !== null && runs.length > 0) {
-      const frameId = requestAnimationFrame(() => {
-        const runExistsInCurrentRuns = runs.some(
-          (run) => run.run_id === singleRunId
-        );
-        if (runExistsInCurrentRuns) {
-          locateActivity([singleRunId]);
-        }
-      });
-      return () => cancelAnimationFrame(frameId);
-    }
-  }, [runs, singleRunId, locateActivity]);
+    if (singleRunId === null || !activities.length) return;
+    const frameId = requestAnimationFrame(() => {
+      if (getRunIdFromHash() !== singleRunId) return;
+      const targetRun = activities.find((run) => run.run_id === singleRunId);
+      if (!targetRun) {
+        console.warn(`Run with ID ${singleRunId} not found in activities`);
+        window.history.replaceState(null, '', window.location.pathname);
+        notifyRunHashChange();
+        return;
+      }
+      const runYear = targetRun.start_date_local.slice(0, 4);
+      if (year !== runYear) {
+        setYear(runYear);
+        setCurrentFilter({ item: runYear, func: filterYearRuns });
+        return;
+      }
+      locateActivity([singleRunId]);
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [singleRunId, activities, year, locateActivity]);
 
   useEffect(() => {
     if (!shouldDisplayMap || singleRunId !== null) {
@@ -452,7 +438,7 @@ const Index = () => {
 
     const mediaQuery = window.matchMedia('(max-width: 768px)');
     const handleChange = () => {
-      setIsMapCollapsed(mediaQuery.matches);
+      if (!manuallyExpandedRef.current) setIsMapCollapsed(mediaQuery.matches);
     };
     mediaQuery.addEventListener('change', handleChange);
     return () => mediaQuery.removeEventListener('change', handleChange);
@@ -599,7 +585,11 @@ const Index = () => {
               <button
                 type="button"
                 className="group relative flex min-h-44 w-full items-center justify-between overflow-hidden rounded-[1.35rem] border border-[color:var(--color-primary)]/8 bg-[color:var(--color-background)]/28 px-5 py-4 text-left text-[color:var(--color-run-date)] transition-colors duration-200 hover:bg-[color:var(--color-background)]/42"
-                onClick={() => setIsMapCollapsed(false)}
+                onClick={() => {
+                  manuallyExpandedRef.current = true;
+                  setShouldRenderMap(true);
+                  setIsMapCollapsed(false);
+                }}
               >
                 <span className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_82%_18%,color-mix(in_srgb,var(--color-primary)_9%,transparent),transparent_32%)]" />
                 <span className="relative z-10 min-w-0">

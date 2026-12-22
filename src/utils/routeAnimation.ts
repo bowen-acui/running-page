@@ -200,9 +200,9 @@ export class RouteAnimator {
   private step = (t: number): void => {
     const frameInterval = 1000 / this.config.targetFps;
 
-    // Browser timestamps can alternate between 16.6 and 16.7 ms at 60 Hz.
+    // WebKit can round 60 Hz frame timestamps to whole milliseconds (16 or 17 ms).
     if (
-      t - this.state.lastFrameTime < frameInterval - 0.5 &&
+      t - this.state.lastFrameTime < frameInterval - 1 &&
       this.state.frameCount > 0
     ) {
       this.animationFrameId = requestAnimationFrame(this.step);
