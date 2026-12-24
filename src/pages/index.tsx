@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { Analytics } from '@vercel/analytics/react';
 import type { FeatureCollection, LineString } from 'geojson';
+import { Link } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import Layout from '@/components/Layout';
 import LocationStat from '@/components/LocationStat';
@@ -500,12 +501,12 @@ const Index = () => {
               />
             </h1>
             {summaryLink && (
-              <a
+              <Link
                 className="relative inline-flex min-h-9 shrink-0 items-center justify-center rounded-full border border-[color:var(--color-primary)]/10 bg-[color:var(--color-background)]/30 px-3.5 text-xs font-semibold tracking-[0.01em] text-[color:var(--color-run-date)]/80 transition-colors before:absolute before:inset-x-0 before:-inset-y-2.5 before:content-[''] hover:border-[color:var(--color-primary)]/16 hover:text-[color:var(--color-text-primary)]"
-                href={summaryLink.url}
+                to={summaryLink.url}
               >
                 训练分析
-              </a>
+              </Link>
             )}
           </div>
           {(viewState.zoom ?? 0) <= 3 && IS_CHINESE ? (

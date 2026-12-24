@@ -481,19 +481,23 @@ const RunMap = ({
     ready && animate ? 300 : null
   );
 
-  const routeLayers = useMemo(() => {
-    const routes = animate
-      ? { ...geoData, features: geoData.features.slice(0, end) }
-      : geoData;
-    const combinedGeoData: FeatureCollection<RPGeometry> =
+  // Keep the source stable while batches change so the worker indexes routes once.
+  const combinedGeoData = useMemo<FeatureCollection<RPGeometry>>(
+    () =>
       isBigMap && IS_CHINESE && mapGeoData
         ? {
             type: 'FeatureCollection',
-            features: routes.features.concat(mapGeoData.features),
+            features: geoData.features.concat(mapGeoData.features),
           }
-        : routes;
+        : geoData,
+    [geoData, isBigMap, mapGeoData]
+  );
+
+  const routeLayers = useMemo(() => {
+    // generateId follows feature order. Region features follow all routes.
+    const limit = animate ? end : combinedGeoData.features.length;
     return (
-      <Source id="data" type="geojson" data={combinedGeoData}>
+      <Source id="data" type="geojson" generateId data={combinedGeoData}>
         <Layer
           id="province"
           type="fill"
@@ -527,7 +531,11 @@ const RunMap = ({
             'line-join': 'round',
             'line-cap': 'round',
           }}
-          filter={['!=', ['get', 'indoor'], true]}
+          filter={[
+            'all',
+            ['!=', ['get', 'indoor'], true],
+            ['<', ['id'], limit],
+          ]}
         />
         <Layer
           id="runs2-indoor"
@@ -544,16 +552,19 @@ const RunMap = ({
             'line-join': 'round',
             'line-cap': 'round',
           }}
-          filter={['==', ['get', 'indoor'], true]}
+          filter={[
+            'all',
+            ['==', ['get', 'indoor'], true],
+            ['<', ['id'], limit],
+          ]}
         />
       </Source>
     );
   }, [
-    geoData,
+    combinedGeoData,
     animate,
     end,
     isBigMap,
-    mapGeoData,
     filterProvinces,
     filterCountries,
     lights,
